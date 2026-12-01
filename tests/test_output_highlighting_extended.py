@@ -352,6 +352,16 @@ class TestHighlightingSkipsOscSequences:
         assert result.startswith(osc)
         assert has_colored_span(result, "failed")
 
+    def test_match_enclosing_a_whole_osc_keeps_its_color(self, highlighter, rules):
+        # The greedy URL rule runs from the visible URL through the closing
+        # OSC 8; its color codes land outside the OSC, so the match is kept.
+        opener = "\x1b]8;;https://example.com/x\x1b\\"
+        line = f"{opener}see https://example.com/x{self.OSC8_CLOSE}"
+        result = highlighter._apply_highlighting_to_line(line, rules)
+        assert result.startswith(opener)
+        assert self.OSC8_CLOSE in result
+        assert has_colored_span(result, "https://example.com/x")
+
     def test_unterminated_osc_at_end_of_line_is_untouched(self, highlighter, rules):
         osc = "\x1b]0;error"
         result = highlighter._apply_highlighting_to_line(f"Task done {osc}", rules)

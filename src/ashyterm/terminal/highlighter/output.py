@@ -650,17 +650,20 @@ class OutputHighlighter:
 
     @staticmethod
     def _drop_matches_inside_osc(line: str, matches: list) -> list:
-        """Drop matches that overlap an OSC sequence.
+        """Drop matches that start or end inside an OSC sequence.
 
         A color code inside an OSC (e.g. systemd's OSC 3008 context or an
         OSC 8 hyperlink) aborts it in VTE, and the rest of its payload is
-        drawn as plain text.
+        drawn as plain text. A match that encloses a whole OSC is kept:
+        its color codes land outside the sequence.
         """
         spans = [m.span() for m in OSC_SPAN_PATTERN.finditer(line)]
         return [
             m
             for m in matches
-            if not any(start < m[1] and m[0] < end for start, end in spans)
+            if not any(
+                start < m[0] < end or start < m[1] < end for start, end in spans
+            )
         ]
 
     def _line_already_highlighted(self, line: str) -> bool:
