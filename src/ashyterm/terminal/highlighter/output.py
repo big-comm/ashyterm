@@ -14,7 +14,7 @@ from ...utils.re_engine import engine as re_engine
 
 from ...settings.highlights import HighlightRule, get_highlight_manager
 from ...utils.logger import get_logger
-from .constants import ANSI_COLOR_PATTERN, ANSI_RESET
+from .constants import ANSI_COLOR_PATTERN, ANSI_RESET, OSC_SPAN_PATTERN
 from .rules import (
     CompiledRule,
     LiteralKeywordRule,
@@ -640,10 +640,31 @@ class OutputHighlighter:
 
         self._collect_matches(line, line_lower, rules, matches)
 
+        if matches and "\x1b]" in line:
+            matches = self._drop_matches_inside_osc(line, matches)
+
         if not matches:
             return line
 
         return self._apply_matches_to_line(line, matches)
+
+    @staticmethod
+    def _drop_matches_inside_osc(line: str, matches: list) -> list:
+        """Drop matches that start or end inside an OSC sequence.
+
+        A color code inside an OSC (e.g. systemd's OSC 3008 context or an
+        OSC 8 hyperlink) aborts it in VTE, and the rest of its payload is
+        drawn as plain text. A match that encloses a whole OSC is kept:
+        its color codes land outside the sequence.
+        """
+        spans = [m.span() for m in OSC_SPAN_PATTERN.finditer(line)]
+        return [
+            m
+            for m in matches
+            if not any(
+                start < m[0] < end or start < m[1] < end for start, end in spans
+            )
+        ]
 
     def _line_already_highlighted(self, line: str) -> bool:
         """Check if line already contains ANSI color codes."""
