@@ -410,15 +410,11 @@ class CommandFormDialog(Adw.Window):
         # Build command with special handling for find command
         command = self._build_command_from_values(values)
         # Apply syntax highlighting with terminal color scheme
-        palette = None
-        fg_color = "#ffffff"
-        if (
-            self._settings_manager
-            and self._settings_manager.get("gtk_theme", "") == "terminal"
-        ):
-            scheme = self._settings_manager.get_color_scheme_data()
-            palette = scheme.get("palette", [])
-            fg_color = scheme.get("foreground", "#ffffff")
+        palette, fg_color = (
+            self._settings_manager.syntax_colors()
+            if self._settings_manager
+            else (None, "#ffffff")
+        )
         highlighted = get_bash_pango_markup(command, palette, fg_color)
         self.preview_label.set_markup(highlighted)
 

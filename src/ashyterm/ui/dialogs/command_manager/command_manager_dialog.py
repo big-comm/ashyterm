@@ -96,14 +96,7 @@ class CommandManagerDialog(Adw.Window):
         if not self._settings_manager:
             return
 
-        gtk_theme = self._settings_manager.get("gtk_theme", "")
-        if gtk_theme != "terminal":
-            return
-
-        # Update BashTextView syntax highlighting colors
-        scheme = self._settings_manager.get_color_scheme_data()
-        palette = scheme.get("palette", [])
-        fg_color = scheme.get("foreground", "#ffffff")
+        palette, fg_color = self._settings_manager.syntax_colors()
         if palette and hasattr(self, "command_textview") and self.command_textview:
             self.command_textview.update_colors_from_scheme(palette, fg_color)
 
@@ -409,15 +402,11 @@ class CommandManagerDialog(Adw.Window):
         dialog.add_css_class("ashyterm-dialog")
 
         # Display the command for the user to review with syntax highlighting
-        palette = None
-        fg_color = "#ffffff"
-        if (
-            self._settings_manager
-            and self._settings_manager.get("gtk_theme", "") == "terminal"
-        ):
-            scheme = self._settings_manager.get_color_scheme_data()
-            palette = scheme.get("palette", [])
-            fg_color = scheme.get("foreground", "#ffffff")
+        palette, fg_color = (
+            self._settings_manager.syntax_colors()
+            if self._settings_manager
+            else (None, "#ffffff")
+        )
         highlighted_cmd = get_bash_pango_markup(command, palette, fg_color)
         command_label = Gtk.Label(
             label=f"<tt>{highlighted_cmd}</tt>",
