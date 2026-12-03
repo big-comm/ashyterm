@@ -7,6 +7,7 @@ from urllib.parse import urlparse
 
 import gi
 
+gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
 gi.require_version("Vte", "3.91")
 from gi.repository import Gdk, Gtk, Vte
@@ -25,28 +26,20 @@ _ANSI_ESCAPE_PATTERN = re.compile(
 
 
 def url_at(terminal: Vte.Terminal, x: float, y: float) -> Optional[str]:
-    """The link under ``x, y``: an OSC 8 hyperlink first, then a URL in the text."""
+    """The link at ``x, y``: an OSC 8 hyperlink first, then a URL in the text."""
     osc8_uri = getattr(terminal, "_osc8_hovered_uri", None)
     if osc8_uri:
         return osc8_uri
     try:
-        hover_uri = terminal.get_hyperlink_hover_uri()
-        if hover_uri:
-            return hover_uri
-
-        char_width = terminal.get_char_width()
-        char_height = terminal.get_char_height()
-        if char_width <= 0 or char_height <= 0:
-            return None
-        match_result = terminal.match_check(int(x / char_width), int(y / char_height))
-        if match_result and len(match_result) >= 2:
-            matched_text = match_result[0]
-            if matched_text and is_valid_url(matched_text):
-                return matched_text
+        hyperlink = terminal.check_hyperlink_at(x, y)
+        if hyperlink:
+            return hyperlink
+        matched_text, _tag = terminal.check_match_at(x, y)
+        if matched_text and is_valid_url(matched_text):
+            return matched_text
     except Exception as e:
         _logger.debug(f"URL detection at {x}, {y} failed: {e}")
     return None
-
 
 class URLHandlerMixin:
     """Mixin providing URL detection, hyperlink handling, and command detection."""

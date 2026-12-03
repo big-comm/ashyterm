@@ -895,18 +895,8 @@ class TabManager:
 
     def _get_terminal_working_directory(self, terminal: Vte.Terminal) -> Optional[str]:
         """Returns the terminal's current working directory path, if available."""
-        uri = terminal.get_current_directory_uri()
-        if not uri:
-            return None
-
-        try:
-            path, _ = GLib.filename_from_uri(uri)
-            return path
-        except (TypeError, ValueError) as error:
-            self.logger.debug(
-                f"Could not resolve working directory from '{uri}': {error}"
-            )
-            return None
+        directory = parse_directory_uri(terminal.get_current_directory_uri())
+        return directory.path if directory else None
 
     def _is_widget_in_filemanager(self, widget: Gtk.Widget) -> bool:
         return self.fm_handler.is_widget_in_filemanager(widget)
