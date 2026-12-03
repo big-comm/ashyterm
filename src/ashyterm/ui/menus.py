@@ -8,9 +8,10 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, Gtk
 
-from ..helpers import accelerator_to_label, is_valid_url
+from ..helpers import accelerator_to_label
 from ..settings.config import DefaultSettings
 from ..settings.manager import SettingsManager
+from ..terminal.url_handler import url_at
 from ..utils.icons import icon_button
 from ..utils.translation_utils import _
 from ..utils.accessibility import set_label as a11y_label
@@ -285,27 +286,6 @@ def create_root_menu(clipboard_has_content: bool=False) -> Gio.Menu:
     return menu
 
 
-def _detect_url_at_click(terminal, click_x, click_y) -> Optional[str]:
-    """Detect a URL under the click coordinates in a VTE terminal."""
-    if click_x is None or click_y is None or not hasattr(terminal, "match_check"):
-        return None
-    try:
-        char_width = terminal.get_char_width()
-        char_height = terminal.get_char_height()
-        if char_width <= 0 or char_height <= 0:
-            return None
-        col = int(click_x / char_width)
-        row = int(click_y / char_height)
-        match_result = terminal.match_check(col, row)
-        if match_result and len(match_result) >= 2:
-            matched_text = match_result[0]
-            if matched_text and is_valid_url(matched_text):
-                return matched_text
-    except Exception as exc:
-        log_swallowed_exception(exc)
-    return None
-
-
 def create_terminal_menu(
     terminal: Any,
     terminal_id: int,
@@ -323,7 +303,11 @@ def create_terminal_menu(
     """
     menu = Gio.Menu()
 
-    url_at_click = _detect_url_at_click(terminal, click_x, click_y)
+    url_at_click = (
+        url_at(terminal, click_x, click_y)
+        if click_x is not None and click_y is not None
+        else None
+    )
     if url_at_click:
         url_section = Gio.Menu()
         terminal._context_menu_url = url_at_click
