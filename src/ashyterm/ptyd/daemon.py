@@ -185,7 +185,8 @@ class Daemon:
         self.selector = selectors.DefaultSelector()
         self.sessions: Dict[str, Session] = {}
         self.pending: Dict[socket.socket, bytearray] = {}
-        self.idle_since = time.monotonic()
+        # When the daemon last ran out of sessions and requests; None while busy.
+        self.idle_since: Optional[float] = time.monotonic()
         self.upgrading = False
         if resume is None:
             self.listener = self._bind()
@@ -250,7 +251,7 @@ class Daemon:
 
     def run(self) -> None:
         while not self._should_exit():
-            for key, mask in self.selector.select(timeout=1.0):
+            for key, mask in self.selector.select(timeout=self._idle_timeout()):
                 role, item = key.data
                 if role == "listen":
                     self._accept()
@@ -268,10 +269,20 @@ class Daemon:
         self.path.unlink(missing_ok=True)
 
     def _should_exit(self) -> bool:
-        busy = self.sessions or self.pending
-        if busy:
-            self.idle_since = time.monotonic()
-        return not busy and time.monotonic() - self.idle_since > IDLE_EXIT
+        if self.sessions or self.pending:
+            self.idle_since = None
+            return False
+        now = time.monotonic()
+        if self.idle_since is None:
+            self.idle_since = now
+        return now - self.idle_since >= IDLE_EXIT
+
+    def _idle_timeout(self) -> Optional[float]:
+        """Wait for events alone while a shell or request is open, so an open
+        terminal costs no periodic wakeup; idle, wake when the exit is due."""
+        if self.idle_since is None:
+            return None
+        return max(0.0, IDLE_EXIT - (time.monotonic() - self.idle_since))
 
     def _accept(self) -> None:
         sock, _ = self.listener.accept()
