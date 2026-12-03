@@ -1,0 +1,14 @@
+id: app-launch-owner
+language: python
+severity: error
+message: Launch through ashyterm.utils.launcher.launch_uri, which passes the activation context.
+rule:
+  any:
+    - pattern: $APP.launch($$$ARGS)
+    - pattern: $APP.launch_uris($$$ARGS)
+    - pattern: Gio.AppInfo.launch_default_for_uri($$$ARGS)
+constraints:
+  APP:
+    regex: (?i)app_?info$
+ignores:
+  - src/ashyterm/utils/launcher.py
