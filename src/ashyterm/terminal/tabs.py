@@ -20,6 +20,7 @@ from ..settings.manager import SettingsManager as SettingsManagerType
 from ..utils.accessibility import set_label as a11y_label
 from ..utils.icons import icon_button
 from ..utils.logger import get_logger
+from ..utils.osc7 import parse_directory_uri
 from ..utils.sound import SOUND_NONE, play_notification_sound
 from ..utils.translation_utils import _
 from .banner_manager import BannerManager
@@ -1264,15 +1265,12 @@ class TabManager:
                 terminals = self.get_all_terminals_in_page(page)
                 if terminals:
                     main_terminal = terminals[0]
-                    uri = main_terminal.get_current_directory_uri()
-                    if uri:
-                        from urllib.parse import unquote, urlparse
-
-                        path = unquote(urlparse(uri).path)
-                        display_path = self.terminal_manager.osc7_tracker.parser._create_display_path(
-                            path
-                        )
-                        self.set_tab_title(page, display_path)
+                    directory = parse_directory_uri(
+                        main_terminal.get_current_directory_uri(),
+                        self.terminal_manager.osc7_tracker.parser,
+                    )
+                    if directory:
+                        self.set_tab_title(page, directory.display_path)
                     else:
                         self.set_tab_title(page, tab._base_title)
                 else:
