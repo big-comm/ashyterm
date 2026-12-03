@@ -18,7 +18,7 @@ from ....settings.highlights import get_highlight_manager
 from ....settings.manager import get_settings_manager
 from ....utils.logger import get_logger
 from ....utils.translation_utils import _
-from ..base_dialog import BaseDialog, create_icon_button, show_delete_confirmation_dialog
+from ..base_dialog import BaseDialog, remember_window_size, create_icon_button, show_delete_confirmation_dialog
 from .cat_colorization_delegate import CatColorizationDelegate
 from .color_scheme_delegate import ColorSchemeDelegate
 from .context_delegate import ContextDelegate
@@ -50,18 +50,19 @@ class HighlightDialog(Adw.PreferencesWindow):
 
     def __init__(self, parent_window: Gtk.Window):
         """Initialize the highlight dialog."""
-        settings = get_settings_manager()
-        saved_width = settings.get(self._SIZE_KEY_WIDTH, self._DEFAULT_WIDTH)
-        saved_height = settings.get(self._SIZE_KEY_HEIGHT, self._DEFAULT_HEIGHT)
-
         super().__init__(
             title=_("Highlight Colors"),
             transient_for=parent_window,
             modal=False,
             hide_on_close=False,
-            default_width=saved_width,
-            default_height=saved_height,
             search_enabled=True,
+        )
+        remember_window_size(
+            self,
+            self._SIZE_KEY_WIDTH,
+            self._SIZE_KEY_HEIGHT,
+            self._DEFAULT_WIDTH,
+            self._DEFAULT_HEIGHT,
         )
         self.add_css_class("ashyterm-dialog")
         self.logger = get_logger("ashyterm.ui.dialogs.highlight")
@@ -89,33 +90,12 @@ class HighlightDialog(Adw.PreferencesWindow):
         self._global_rules = GlobalRulesDelegate(self)
         self._context = ContextDelegate(self)
 
-        self.connect("close-request", self._on_close_request)
 
         self._setup_ui()
         self._load_settings()
 
         self._initializing = False
         self.logger.info("HighlightDialog initialized")
-
-    def _on_close_request(self, window) -> bool:
-        """Save window size when closing."""
-        self._save_window_size()
-        return False  # Allow default close behavior
-
-    def _save_window_size(self) -> None:
-        """Save the current window size to settings."""
-        settings = get_settings_manager()
-        width = self.get_width()
-        height = self.get_height()
-
-        # Only save if different from current saved values
-        if (
-            settings.get(self._SIZE_KEY_WIDTH, 0) != width
-            or settings.get(self._SIZE_KEY_HEIGHT, 0) != height
-        ):
-            settings.set(self._SIZE_KEY_WIDTH, width)
-            settings.set(self._SIZE_KEY_HEIGHT, height)
-            self.logger.debug(f"Saved highlight dialog size: {width}x{height}")
 
     def _setup_ui(self) -> None:
         """Setup the dialog UI components using delegates."""
