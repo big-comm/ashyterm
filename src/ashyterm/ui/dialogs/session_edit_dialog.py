@@ -200,14 +200,9 @@ class SessionEditDialog(BaseDialog):
         if not self._settings_manager:
             return
 
-        gtk_theme = self._settings_manager.get("gtk_theme", "system")
-        if gtk_theme == "terminal":
-            scheme_data = self._settings_manager.get_color_scheme_data()
-            if scheme_data:
-                palette = scheme_data.get("palette", [])
-                foreground = scheme_data.get("foreground", "#ffffff")
-                if palette:
-                    text_view.update_colors_from_scheme(palette, foreground)
+        palette, foreground = self._settings_manager.syntax_colors()
+        if palette:
+            text_view.update_colors_from_scheme(palette, foreground)
 
     # NOTE: _create_entry_row and _create_spin_row are inherited from BaseDialog
 

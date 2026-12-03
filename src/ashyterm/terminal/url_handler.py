@@ -7,17 +7,39 @@ from urllib.parse import urlparse
 
 import gi
 
+gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
 gi.require_version("Vte", "3.91")
-from gi.repository import Gdk, Gio, Gtk, Vte
+from gi.repository import Gdk, Gtk, Vte
 
 from ..helpers import is_valid_url
 from ..settings.config import PROMPT_TERMINATOR_PATTERN
+from ..utils.launcher import launch_uri
+from ..utils.logger import get_logger
+
+_logger = get_logger("ashyterm.terminal.url_handler")
 
 # Pre-compiled pattern for ANSI escape sequences used in command detection
 _ANSI_ESCAPE_PATTERN = re.compile(
     r"\x1b\[\??[0-9;]*[A-Za-z]|\x1b\].*?\x07|\[+\??[0-9;]*[ABCDEFGHJKPSTfmnsuhl]"
 )
+
+
+def url_at(terminal: Vte.Terminal, x: float, y: float) -> Optional[str]:
+    """The link at ``x, y``: an OSC 8 hyperlink first, then a URL in the text."""
+    osc8_uri = getattr(terminal, "_osc8_hovered_uri", None)
+    if osc8_uri:
+        return osc8_uri
+    try:
+        hyperlink = terminal.check_hyperlink_at(x, y)
+        if hyperlink:
+            return hyperlink
+        matched_text, _tag = terminal.check_match_at(x, y)
+        if matched_text and is_valid_url(matched_text):
+            return matched_text
+    except Exception as e:
+        _logger.debug(f"URL detection at {x}, {y} failed: {e}")
+    return None
 
 
 class URLHandlerMixin:
@@ -179,7 +201,7 @@ class URLHandlerMixin:
             ctrl_pressed = bool(modifiers & Gdk.ModifierType.CONTROL_MASK)
 
             if ctrl_pressed:
-                url_to_open = self._get_url_at_position(terminal, x, y)
+                url_to_open = url_at(terminal, x, y)
                 if url_to_open:
                     success = self._open_hyperlink(url_to_open)
                     if success:
@@ -198,69 +220,6 @@ class URLHandlerMixin:
                 f"Terminal click handling failed for terminal {terminal_id}: {e}"
             )
             return Gdk.EVENT_PROPAGATE
-
-    def _get_osc8_hovered_uri(self, terminal: Vte.Terminal) -> Optional[str]:
-        """Gets OSC8 hovered URI from terminal if available."""
-        if hasattr(terminal, "_osc8_hovered_uri") and terminal._osc8_hovered_uri:
-            return terminal._osc8_hovered_uri
-        return None
-
-    def _get_hyperlink_hover_uri(self, terminal: Vte.Terminal) -> Optional[str]:
-        """Gets VTE hyperlink hover URI from terminal if available."""
-        if not hasattr(terminal, "get_hyperlink_hover_uri"):
-            return None
-        try:
-            hover_uri = terminal.get_hyperlink_hover_uri()
-            if hover_uri:
-                return hover_uri
-        except Exception as e:
-            self.logger.debug(f"VTE hyperlink detection failed: {e}")
-        return None
-
-    def _get_url_from_regex_match(
-        self, terminal: Vte.Terminal, x: float, y: float
-    ) -> Optional[str]:
-        """Gets URL at position using regex match check."""
-        if not hasattr(terminal, "match_check"):
-            return None
-
-        try:
-            char_width = terminal.get_char_width()
-            char_height = terminal.get_char_height()
-
-            if char_width <= 0 or char_height <= 0:
-                return None
-
-            col = int(x / char_width)
-            row = int(y / char_height)
-            match_result = terminal.match_check(col, row)
-
-            if match_result and len(match_result) >= 2:
-                matched_text = match_result[0]
-                if matched_text and is_valid_url(matched_text):
-                    return matched_text
-        except Exception as e:
-            self.logger.debug(f"Regex match check failed: {e}")
-
-        return None
-
-    def _get_url_at_position(
-        self, terminal: Vte.Terminal, x: float, y: float
-    ) -> Optional[str]:
-        try:
-            url = self._get_osc8_hovered_uri(terminal)
-            if url:
-                return url
-
-            url = self._get_hyperlink_hover_uri(terminal)
-            if url:
-                return url
-
-            return self._get_url_from_regex_match(terminal, x, y)
-
-        except Exception as e:
-            self.logger.error(f"URL detection at position failed: {e}")
-            return None
 
     def _open_hyperlink(self, uri: str) -> bool:
         try:
@@ -288,8 +247,7 @@ class URLHandlerMixin:
 
             self.logger.info(f"Opening hyperlink: {uri}")
 
-            Gio.AppInfo.launch_default_for_uri(uri, None)
-            return True
+            return launch_uri(uri)
 
         except Exception as e:
             self.logger.error(f"Failed to open hyperlink '{uri}': {e}")

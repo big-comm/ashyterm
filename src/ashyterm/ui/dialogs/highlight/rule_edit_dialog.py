@@ -10,10 +10,9 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, GObject, Gtk
 
 from ....settings.highlights import HighlightRule, get_highlight_manager
-from ....settings.manager import get_settings_manager
 from ....utils.translation_utils import _
 from ...widgets.regex_text_view import RegexTextView
-from ..base_dialog import BaseDialog, create_icon_button
+from ..base_dialog import BaseDialog, remember_window_size, create_icon_button
 from .color_entry_row import ColorEntryRow
 
 
@@ -42,10 +41,6 @@ class RuleEditDialog(BaseDialog):
         rule: Optional[HighlightRule] = None,
         is_new: bool = True,
     ):
-        settings = get_settings_manager()
-        saved_width = settings.get(self._SIZE_KEY_WIDTH, self._DEFAULT_WIDTH)
-        saved_height = settings.get(self._SIZE_KEY_HEIGHT, self._DEFAULT_HEIGHT)
-
         parent_window = None
         if isinstance(parent, Gtk.Window):
             parent_window = parent
@@ -59,8 +54,13 @@ class RuleEditDialog(BaseDialog):
             parent_window,
             title,
             auto_setup_toolbar=True,
-            default_width=saved_width,
-            default_height=saved_height,
+        )
+        remember_window_size(
+            self,
+            self._SIZE_KEY_WIDTH,
+            self._SIZE_KEY_HEIGHT,
+            self._DEFAULT_WIDTH,
+            self._DEFAULT_HEIGHT,
         )
 
         self._parent = parent
@@ -70,25 +70,8 @@ class RuleEditDialog(BaseDialog):
 
         self._color_rows: list[ColorEntryRow] = []
 
-        self.connect("close-request", self._on_close_request)
-
         self._setup_ui()
         self._load_rule_data()
-
-    def _on_close_request(self, window) -> bool:
-        """Save window size when closing."""
-        settings = get_settings_manager()
-        width = self.get_width()
-        height = self.get_height()
-
-        if (
-            settings.get(self._SIZE_KEY_WIDTH, 0) != width
-            or settings.get(self._SIZE_KEY_HEIGHT, 0) != height
-        ):
-            settings.set(self._SIZE_KEY_WIDTH, width)
-            settings.set(self._SIZE_KEY_HEIGHT, height)
-
-        return False
 
     def _setup_ui(self) -> None:
         """Setup the dialog UI components."""

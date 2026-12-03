@@ -2,7 +2,7 @@
 
 from pathlib import Path
 from typing import NamedTuple, Optional
-from urllib.parse import unquote, urlparse
+from urllib.parse import unquote, urlparse  # noqa: TID251 - the owner
 
 from .logger import get_logger
 

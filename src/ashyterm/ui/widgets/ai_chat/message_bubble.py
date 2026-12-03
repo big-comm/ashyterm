@@ -108,13 +108,10 @@ class MessageBubble(Gtk.Box):
 
     def _get_palette(self) -> list:
         """Get current terminal palette if needed."""
-        if (
-            self._settings_manager
-            and self._settings_manager.get("gtk_theme", "") == "terminal"
-        ):
-            scheme = self._settings_manager.get_color_scheme_data()
-            return scheme.get("palette", [])
-        return []
+        if not self._settings_manager:
+            return []
+        palette, _foreground = self._settings_manager.syntax_colors()
+        return palette or []
 
     def _add_tooltip(self, widget: Gtk.Widget, text: str):
         """Add tooltip to widget using custom helper or fallback to standard."""

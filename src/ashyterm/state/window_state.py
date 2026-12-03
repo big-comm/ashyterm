@@ -16,6 +16,7 @@ from ..sessions.models import LayoutItem, SessionItem
 from ..settings.config import LAYOUT_DIR
 from ..utils.json_versioning import stamp_version
 from ..utils.logger import get_logger
+from ..utils.osc7 import parse_directory_uri
 from ..utils.security import InputSanitizer, atomic_json_write
 from ..utils.translation_utils import _
 from ..utils.accessibility import set_label as a11y_label
@@ -323,14 +324,8 @@ class WindowStateManager:
         if not info:
             return None
 
-        uri = terminal.get_current_directory_uri()
-        working_dir = None
-        if uri:
-            from urllib.parse import unquote, urlparse
-
-            parsed_uri = urlparse(uri)
-            if parsed_uri.scheme == "file":
-                working_dir = unquote(parsed_uri.path)
+        directory = parse_directory_uri(terminal.get_current_directory_uri())
+        working_dir = directory.path if directory else None
 
         session_info = info.get("identifier")
         is_ssh = isinstance(session_info, SessionItem) and session_info.is_ssh()
