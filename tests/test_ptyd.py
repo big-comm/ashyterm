@@ -202,3 +202,28 @@ def test_frames_reject_oversized_length():
     buffer = wire.FrameBuffer()
     with pytest.raises(wire.ProtocolError):
         list(buffer.feed(wire.HEADER.pack(wire.OUTPUT, wire.MAX_FRAME + 1)))
+
+
+def test_idle_timer_starts_when_the_last_session_ends(monkeypatch):
+    """Blocked on events while busy, the daemon must count the idle time from
+    when it became idle, not from its last wakeup before blocking."""
+    from ashyterm.ptyd import daemon as ptyd
+
+    clock = [1000.0]
+    monkeypatch.setattr(ptyd.time, "monotonic", lambda: clock[0])
+    short = Path(tempfile.mkdtemp(prefix="ptyd-", dir="/tmp"))
+    server = ptyd.Daemon(short / "s")
+    try:
+        server.sessions["busy"] = object()
+        assert server._should_exit() is False
+        assert server._idle_timeout() is None
+        clock[0] += 3600.0  # an hour on an open terminal, with no wakeup
+        del server.sessions["busy"]
+        assert server._should_exit() is False
+        assert server._idle_timeout() == ptyd.IDLE_EXIT
+        clock[0] += ptyd.IDLE_EXIT
+        assert server._should_exit() is True
+    finally:
+        server.selector.close()
+        server.listener.close()
+        shutil.rmtree(short, ignore_errors=True)
