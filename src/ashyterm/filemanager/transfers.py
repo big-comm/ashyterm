@@ -12,6 +12,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 from ..sessions.models import SessionItem
+from ..utils.launcher import launch_uri
 from ..utils.security import InputSanitizer
 from ..utils.translation_utils import _
 from .models import FileItem
@@ -760,13 +761,7 @@ class FileTransferMixin:
                 )
                 app_info = None
         try:
-            if app_info:
-                app_info.launch([local_gio_file], None)
-            else:
-                # Fall back to the desktop-provided handler for the URI.
-                # Uses xdg-portal/xdg-open under the hood, with proper error
-                # propagation and without leaking a subprocess.
-                Gio.AppInfo.launch_default_for_uri(local_gio_file.get_uri(), None)
+            launch_uri(local_gio_file.get_uri(), app_info)
         except Exception as e:
             self.logger.error(f"Failed to open local file {local_path}: {e}")
             self.parent_window.toast_overlay.add_toast(
@@ -790,13 +785,10 @@ class FileTransferMixin:
             content_type = Gio.content_type_guess(str(local_path), None)[0]
             app_info = Gio.AppInfo.get_default_for_type(content_type, False)
 
-        if app_info:
-            app_info.launch([local_gio_file], None)
-        else:
-            try:
-                Gio.AppInfo.launch_default_for_uri(local_gio_file.get_uri(), None)
-            except Exception as e:
-                self.logger.error(f"Failed to open {local_path}: {e}")
+        try:
+            launch_uri(local_gio_file.get_uri(), app_info)
+        except Exception as e:
+            self.logger.error(f"Failed to open {local_path}: {e}")
 
         edit_key = (self.session_item.name, remote_path)
 

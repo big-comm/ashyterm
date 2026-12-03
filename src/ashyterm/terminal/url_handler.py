@@ -9,9 +9,10 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Vte", "3.91")
-from gi.repository import Gdk, Gio, Gtk, Vte
+from gi.repository import Gdk, Gtk, Vte
 
 from ..helpers import is_valid_url
+from ..utils.launcher import launch_uri
 from ..settings.config import PROMPT_TERMINATOR_PATTERN
 
 # Pre-compiled pattern for ANSI escape sequences used in command detection
@@ -288,8 +289,7 @@ class URLHandlerMixin:
 
             self.logger.info(f"Opening hyperlink: {uri}")
 
-            Gio.AppInfo.launch_default_for_uri(uri, None)
-            return True
+            return launch_uri(uri)
 
         except Exception as e:
             self.logger.error(f"Failed to open hyperlink '{uri}': {e}")
