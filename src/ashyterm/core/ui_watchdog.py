@@ -16,8 +16,13 @@ from gi.repository import GLib
 from ..utils.logger import get_logger
 
 DEFAULT_STALL_TIMEOUT_SECONDS = 5.0
-DEFAULT_HEARTBEAT_INTERVAL_MS = 500
-DEFAULT_CHECK_INTERVAL_SECONDS = 0.5
+# Whole seconds let GLib batch the wakeup with other second timers, since
+# this runs for as long as the app is open. A stall is reported between the
+# timeout and the timeout plus this interval.
+DEFAULT_HEARTBEAT_INTERVAL_SECONDS = 1
+# Floor for the checker's sleep, so a check landing just before the
+# threshold retries shortly instead of spinning.
+MIN_CHECK_DELAY_SECONDS = 0.1
 
 
 class UiWatchdog:
@@ -27,13 +32,11 @@ class UiWatchdog:
         self,
         log_dir: Path,
         stall_timeout_seconds: float = DEFAULT_STALL_TIMEOUT_SECONDS,
-        heartbeat_interval_ms: int = DEFAULT_HEARTBEAT_INTERVAL_MS,
-        check_interval_seconds: float = DEFAULT_CHECK_INTERVAL_SECONDS,
+        heartbeat_interval_seconds: int = DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
     ) -> None:
         self.log_dir = log_dir
         self.stall_timeout_seconds = max(1.0, float(stall_timeout_seconds))
-        self.heartbeat_interval_ms = max(100, int(heartbeat_interval_ms))
-        self.check_interval_seconds = max(0.1, float(check_interval_seconds))
+        self.heartbeat_interval_seconds = max(1, int(heartbeat_interval_seconds))
         self.logger = get_logger("ashyterm.core.ui_watchdog")
         self.report_path: Optional[Path] = None
         self._active = False
@@ -55,8 +58,8 @@ class UiWatchdog:
             self._stop_event.clear()
 
         try:
-            source_id = GLib.timeout_add(
-                self.heartbeat_interval_ms, self._record_heartbeat
+            source_id = GLib.timeout_add_seconds(
+                self.heartbeat_interval_seconds, self._record_heartbeat
             )
             worker = threading.Thread(
                 target=self._watch_loop,
@@ -103,12 +106,29 @@ class UiWatchdog:
         return GLib.SOURCE_CONTINUE
 
     def _watch_loop(self) -> None:
-        while not self._stop_event.wait(self.check_interval_seconds):
+        while not self._stop_event.wait(self._seconds_until_due(time.monotonic())):
             self._check_for_stall(time.monotonic())
+
+    def _stalled_for(self, now: float) -> float:
+        """How long the loop has missed its heartbeat: counted from when the
+        next one was due, so a block shorter than the timeout that starts
+        between heartbeats is never reported."""
+        return now - self._last_heartbeat - self.heartbeat_interval_seconds
+
+    def _seconds_until_due(self, now: float) -> float:
+        """Sleep until a stall could be reported, so a healthy loop is checked
+        once per timeout instead of polled."""
+        with self._state_lock:
+            if self._stall_reported:
+                # Reported already: the next report needs a heartbeat first.
+                wait = self.stall_timeout_seconds
+            else:
+                wait = self.stall_timeout_seconds - self._stalled_for(now)
+        return max(wait, MIN_CHECK_DELAY_SECONDS)
 
     def _check_for_stall(self, now: float) -> None:
         with self._state_lock:
-            stalled_for = now - self._last_heartbeat
+            stalled_for = self._stalled_for(now)
             if (
                 not self._active
                 or self._stall_reported

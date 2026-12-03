@@ -13,8 +13,10 @@ def test_stall_is_reported_once_until_next_heartbeat(tmp_path, monkeypatch):
     watchdog._active = True
     watchdog._last_heartbeat = 0.0
 
-    watchdog._check_for_stall(6.0)
+    # Due at 6.0: the heartbeat at 0.0 was followed by one due at 1.0.
+    watchdog._check_for_stall(5.9)
     watchdog._check_for_stall(7.0)
+    watchdog._check_for_stall(8.0)
     watchdog._record_heartbeat()
     watchdog._check_for_stall(18.0)
 
@@ -46,7 +48,9 @@ def test_start_and_stop_manage_glib_source(tmp_path, monkeypatch):
     source_remove = MagicMock()
     worker = MagicMock()
     thread_factory = MagicMock(return_value=worker)
-    monkeypatch.setattr("ashyterm.core.ui_watchdog.GLib.timeout_add", timeout_add)
+    monkeypatch.setattr(
+        "ashyterm.core.ui_watchdog.GLib.timeout_add_seconds", timeout_add
+    )
     monkeypatch.setattr("ashyterm.core.ui_watchdog.GLib.source_remove", source_remove)
     monkeypatch.setattr("ashyterm.core.ui_watchdog.threading.Thread", thread_factory)
 
@@ -67,7 +71,7 @@ def test_start_failure_cleans_up_without_raising(tmp_path, monkeypatch):
     worker.start.side_effect = RuntimeError("thread unavailable")
     worker.join.side_effect = RuntimeError("thread not started")
     monkeypatch.setattr(
-        "ashyterm.core.ui_watchdog.GLib.timeout_add", lambda *_args: 91
+        "ashyterm.core.ui_watchdog.GLib.timeout_add_seconds", lambda *_args: 91
     )
     monkeypatch.setattr("ashyterm.core.ui_watchdog.GLib.source_remove", source_remove)
     monkeypatch.setattr(
@@ -78,3 +82,37 @@ def test_start_failure_cleans_up_without_raising(tmp_path, monkeypatch):
 
     assert watchdog.start() is False
     source_remove.assert_called_once_with(91)
+
+
+def test_checker_sleeps_until_a_stall_is_due(tmp_path):
+    """The checker sleeps until the heartbeat it expected is a timeout late."""
+    watchdog = UiWatchdog(tmp_path, stall_timeout_seconds=5.0)
+    watchdog._last_heartbeat = 100.0
+    # The next heartbeat is due at 101, so a stall can be reported from 106.
+    assert watchdog._seconds_until_due(101.0) == 5.0
+    assert watchdog._seconds_until_due(105.0) == 1.0
+    assert watchdog._seconds_until_due(107.0) == 0.1
+    watchdog._stall_reported = True
+    assert watchdog._seconds_until_due(107.0) == 5.0
+
+
+def test_watch_loop_sleeps_until_due_and_reports_once(tmp_path, monkeypatch):
+    """A healthy wait, one report, then a full timeout until a heartbeat."""
+    clock = [100.0]
+    monkeypatch.setattr("ashyterm.core.ui_watchdog.time.monotonic", lambda: clock[0])
+    watchdog = UiWatchdog(tmp_path, stall_timeout_seconds=5.0)
+    watchdog._active = True
+    watchdog._last_heartbeat = 100.0
+    reported, waits = [], []
+    monkeypatch.setattr(watchdog, "_dump_stall_report", reported.append)
+
+    def wait(timeout):
+        waits.append(timeout)
+        clock[0] += timeout
+        return len(waits) > 2
+
+    monkeypatch.setattr(watchdog._stop_event, "wait", wait)
+    watchdog._watch_loop()
+
+    assert waits == [6.0, 5.0, 5.0]
+    assert reported == [5.0]
