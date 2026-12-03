@@ -87,7 +87,17 @@ def _get_terminal_menu_creator():
 def _record_context_click(
     gesture: Gtk.GestureClick, _n_press: int, x: float, y: float
 ) -> None:
-    gesture.get_widget()._context_click = (x, y)
+    terminal = gesture.get_widget()
+    terminal._context_click = (x, y)
+
+    # VTE opens its menu while it handles this press, if it opens one at all:
+    # a program reading the mouse takes the press, and a later menu from the
+    # keyboard must not act on this position.
+    def forget() -> bool:
+        terminal._context_click = (None, None)
+        return GLib.SOURCE_REMOVE
+
+    GLib.idle_add(forget)
 
 
 def _create_terminal_menu(*args, **kwargs):

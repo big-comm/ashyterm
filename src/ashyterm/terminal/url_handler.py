@@ -13,8 +13,8 @@ gi.require_version("Vte", "3.91")
 from gi.repository import Gdk, Gtk, Vte
 
 from ..helpers import is_valid_url
-from ..utils.launcher import launch_uri
 from ..settings.config import PROMPT_TERMINATOR_PATTERN
+from ..utils.launcher import launch_uri
 from ..utils.logger import get_logger
 
 _logger = get_logger("ashyterm.terminal.url_handler")
@@ -40,6 +40,7 @@ def url_at(terminal: Vte.Terminal, x: float, y: float) -> Optional[str]:
     except Exception as e:
         _logger.debug(f"URL detection at {x}, {y} failed: {e}")
     return None
+
 
 class URLHandlerMixin:
     """Mixin providing URL detection, hyperlink handling, and command detection."""

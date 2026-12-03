@@ -7,6 +7,7 @@ rule:
     - pattern: $APP.launch($$$ARGS)
     - pattern: $APP.launch_uris($$$ARGS)
     - pattern: Gio.AppInfo.launch_default_for_uri($$$ARGS)
+    - pattern: Gio.AppInfo.launch_default_for_uri_async($$$ARGS)
 constraints:
   APP:
     regex: (?i)app_?info$

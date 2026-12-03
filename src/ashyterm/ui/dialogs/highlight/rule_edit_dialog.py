@@ -70,7 +70,6 @@ class RuleEditDialog(BaseDialog):
 
         self._color_rows: list[ColorEntryRow] = []
 
-
         self._setup_ui()
         self._load_rule_data()
 

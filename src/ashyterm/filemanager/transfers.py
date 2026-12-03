@@ -788,8 +788,9 @@ class FileTransferMixin:
         try:
             launch_uri(local_gio_file.get_uri(), app_info)
         except Exception as e:
-            # Nothing is open to save from, so no change can be uploaded.
+            # Nothing is open to save from, so the downloaded copy goes too.
             self.logger.error(f"Failed to open {local_path}: {e}")
+            local_path.unlink(missing_ok=True)
             self.parent_window.toast_overlay.add_toast(
                 Adw.Toast(title=_("Failed to open file: {}").format(local_path.name))
             )

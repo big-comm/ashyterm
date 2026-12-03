@@ -90,7 +90,6 @@ class HighlightDialog(Adw.PreferencesWindow):
         self._global_rules = GlobalRulesDelegate(self)
         self._context = ContextDelegate(self)
 
-
         self._setup_ui()
         self._load_settings()
 
