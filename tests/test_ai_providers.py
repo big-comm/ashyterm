@@ -5,10 +5,12 @@ from unittest.mock import MagicMock
 import pytest
 
 from ashyterm.terminal.ai_providers import (
+    RETIRED_MODELS,
     OpenAICompatProvider,
     build_local_headers,
     get_provider,
     perform_openai_compat,
+    replace_retired_model,
     resolve_local_url,
 )
 
@@ -267,3 +269,45 @@ class TestAssistantDelegation:
         from ashyterm.terminal.ai_assistant import TerminalAiAssistant
 
         assert callable(getattr(TerminalAiAssistant, method))
+
+
+# ── retired models (issue #71) ──────────────────────────────
+
+
+class TestRetiredModels:
+    def test_groq_default_is_the_recommended_replacement(self):
+        assert get_provider("groq").default_model == "openai/gpt-oss-20b"
+
+    @pytest.mark.parametrize(
+        "key", ["groq", "openrouter", "cerebras", "github", "mistral"]
+    )
+    def test_no_default_model_is_retired(self, key):
+        assert get_provider(key).default_model not in RETIRED_MODELS.get(key, {})
+
+    def test_retired_groq_model_is_replaced(self):
+        assert (
+            replace_retired_model("groq", "llama-3.1-8b-instant")
+            == "openai/gpt-oss-20b"
+        )
+
+    def test_other_models_and_providers_are_untouched(self):
+        assert replace_retired_model("groq", "llama-3.3-70b") == "llama-3.3-70b"
+        assert (
+            replace_retired_model("cerebras", "llama-3.1-8b-instant")
+            == "llama-3.1-8b-instant"
+        )
+
+    def test_saved_retired_model_is_not_sent_to_groq(self):
+        # Users who saved the old default must not keep hitting HTTP 404.
+        req, stream = _capture()
+        perform_openai_compat(
+            "groq",
+            config={"api_key": "k", "model": "llama-3.1-8b-instant"},
+            messages=[],
+            streaming=False,
+            message_builder=_builder,
+            request_fn=req,
+            streaming_fn=stream,
+        )
+        payload = req.call_args[0][2]
+        assert payload["model"] == "openai/gpt-oss-20b"

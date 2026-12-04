@@ -11,6 +11,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, GObject, Gtk
 
 from ...settings.manager import SettingsManager
+from ...terminal.ai_providers import get_provider, replace_retired_model
 from ...utils.logger import get_logger
 from ...utils.translation_utils import _
 from ...utils.accessibility import set_label as a11y_label
@@ -35,7 +36,7 @@ class AIConfigDialog(Adw.PreferencesWindow):
     ]
 
     DEFAULT_MODELS = {
-        "groq": "llama-3.1-8b-instant",
+        "groq": get_provider("groq").default_model,
         "gemini": "gemini-2.5-flash",
         "openrouter": "openrouter/polaris-alpha",
         "cerebras": "llama-3.3-70b",
@@ -248,9 +249,20 @@ class AIConfigDialog(Adw.PreferencesWindow):
         if not provider_model:
             provider_model = self.settings_manager.get("ai_assistant_model", "")
 
+        saved_model = provider_model
+        provider_model = replace_retired_model(provider_id, saved_model)
+
         # Unblock signal momentarily to avoid feedback
         self.api_key_box.set_text(provider_api_key)
         self.model_row.set_text(provider_model or default_model)
+
+        if provider_model != saved_model:
+            # set_text() above already saved the replacement.
+            self._show_toast(
+                _("{old} is no longer available. Switched to {new}.").format(
+                    old=saved_model, new=provider_model
+                )
+            )
 
     def _on_provider_changed(self, combo_row, _param) -> None:
         """Handle provider selection change."""
