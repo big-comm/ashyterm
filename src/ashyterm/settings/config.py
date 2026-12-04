@@ -361,7 +361,7 @@ class DefaultSettings:
             # AI Assistant
             "ai_assistant_enabled": False,
             "ai_assistant_provider": "groq",
-            "ai_assistant_model": "llama-3.1-8b-instant",
+            "ai_assistant_model": "",  # empty: use the provider's default model
             "ai_assistant_api_key": "",
             "ai_local_base_url": "http://localhost:11434/v1",
             "ai_custom_quick_prompts": [],  # List of {"emoji": "🔧", "text": "prompt"}
