@@ -217,6 +217,7 @@ class CommTerminalApp(Adw.Application):
         try:
             actions = [
                 ("quit", self._on_quit_action),
+                ("new-window", self._on_new_window_action),
                 ("preferences", self._on_preferences_action),
                 ("about", self._on_about_action),
                 ("backup-now", self._on_backup_now_action),
@@ -330,6 +331,19 @@ class CommTerminalApp(Adw.Application):
         except Exception as e:
             self.logger.error(f"Quit action failed: {e}")
             self.quit()
+
+    def _on_new_window_action(self, _action, _param) -> None:
+        """Open a new window. GNOME Shell calls this from docks and app menus.
+
+        Exporting app.new-window lets the shell know a running ashyterm can
+        open another window, so a dock click on a monitor without one opens
+        it there instead of jumping to the window on the other monitor.
+        """
+        try:
+            window = self.create_new_window()
+            self._arg_parser.present_window_and_request_focus(window)
+        except Exception as e:
+            self.logger.error(f"New window action failed: {e}")
 
     def _on_preferences_action(self, _action, _param) -> None:
         """Handle preferences action."""
