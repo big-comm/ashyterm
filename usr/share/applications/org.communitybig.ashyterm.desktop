@@ -103,7 +103,7 @@ Keywords=terminal;emulator;console;shell;command;prompt;ssh;session;manager;ashy
 Keywords[zh_CN]=终端;模拟器;控制台;命令行;外壳;命令;提示符;ssh;会话;管理器;管理;ashy;ashyterminal;bash;konsole;
 Keywords[ru]=терминал;эмулятор;консоль;оболочка;команда;приглашение;ssh;сессия;менеджер;ashy;ashyterminal;bash;konsole;
 
-Actions=NewTab;NewWindow;
+Actions=NewTab;new-window;
 
 [Desktop Action NewTab]
 Name=New Tab
@@ -137,7 +137,7 @@ Name[zh]=新标签页
 Name[zh_CN]=新建标签页
 Exec=ashyterm %F
 
-[Desktop Action NewWindow]
+[Desktop Action new-window]
 Name=New Window
 Name[bg]=Нов прозорец
 Name[cs]=Nové okno
