@@ -37,6 +37,20 @@ class OpenAICompatProvider:
     missing_key_message: str  # shown via RuntimeError when key is absent
 
 
+# Model IDs a provider has shut down, mapped to the replacement it
+# recommends. Saved settings may still hold them, and requests for them
+# fail (Groq answers HTTP 404).
+RETIRED_MODELS: Dict[str, Dict[str, str]] = {
+    # https://console.groq.com/docs/deprecations (shut down 2026-08-16)
+    "groq": {"llama-3.1-8b-instant": "openai/gpt-oss-20b"},
+}
+
+
+def replace_retired_model(provider_key: str, model: str) -> str:
+    """Return the provider's replacement for a retired model, else ``model``."""
+    return RETIRED_MODELS.get(provider_key, {}).get(model, model)
+
+
 # NOTE: The local provider is handled separately because its URL is
 # derived from ``local_base_url`` in user config.
 _PROVIDERS: Dict[str, OpenAICompatProvider] = {
@@ -44,7 +58,7 @@ _PROVIDERS: Dict[str, OpenAICompatProvider] = {
         key="groq",
         display_name="Groq",
         url="https://api.groq.com/openai/v1/chat/completions",
-        default_model="llama-3.1-8b-instant",
+        default_model="openai/gpt-oss-20b",
         missing_key_message=_("Configure the Groq API key in Preferences."),
     ),
     "openrouter": OpenAICompatProvider(
@@ -128,7 +142,9 @@ def perform_openai_compat(
     if not api_key:
         raise RuntimeError(provider.missing_key_message)
 
-    model = config.get("model", "").strip() or provider.default_model
+    model = replace_retired_model(
+        provider_key, config.get("model", "").strip() or provider.default_model
+    )
     headers = {
         "Content-Type": "application/json",
         "Authorization": f"Bearer {api_key}",

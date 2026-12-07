@@ -10,7 +10,6 @@ import tempfile
 import weakref
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
-from urllib.parse import unquote, urlparse
 
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Vte
 
@@ -19,6 +18,7 @@ from ..sessions.models import SessionItem
 from ..terminal.manager import TerminalManager as TerminalManagerType
 from ..utils.icons import icon_button, icon_image
 from ..utils.logger import get_logger
+from ..utils.osc7 import parse_directory_uri
 from ..utils.security import InputSanitizer, ensure_secure_directory_permissions
 from ..utils.tooltip_helper import get_tooltip_helper
 from ..utils.translation_utils import _
@@ -500,11 +500,11 @@ class FileManager(FileSearchMixin, FileTransferMixin, GObject.Object):
         if not self.bound_terminal:
             return None
         try:
-            uri = self.bound_terminal.get_current_directory_uri()
-            if uri:
-                parsed_uri = urlparse(uri)
-                if parsed_uri.scheme == "file":
-                    return unquote(parsed_uri.path)
+            directory = parse_directory_uri(
+                self.bound_terminal.get_current_directory_uri()
+            )
+            if directory:
+                return directory.path
         except Exception as e:
             self.logger.debug(f"Could not get terminal directory URI: {e}")
         return None
@@ -576,15 +576,13 @@ class FileManager(FileSearchMixin, FileTransferMixin, GObject.Object):
             return
 
         try:
-            uri = self.bound_terminal.get_current_directory_uri()
-            if not uri:
+            directory = parse_directory_uri(
+                self.bound_terminal.get_current_directory_uri()
+            )
+            if not directory:
                 return
 
-            parsed_uri = urlparse(uri)
-            if parsed_uri.scheme != "file":
-                return
-
-            new_path = unquote(parsed_uri.path)
+            new_path = directory.path
 
             if not os.path.isabs(new_path):
                 self.logger.warning(

@@ -11,6 +11,7 @@ from gi.repository import Adw, GLib, Gtk, Vte
 
 from ..sessions.models import SessionItem
 from ..utils.logger import get_logger
+from ..utils.osc7 import parse_directory_uri
 from ..utils.translation_utils import _
 from .terminal_body import (
     get_terminal_scroll_host,
@@ -309,17 +310,11 @@ class PaneManager:
         from .tabs import _create_terminal_pane
 
         if is_terminal_body(pane_to_replace):
-            uri = focused_terminal.get_current_directory_uri()
-            title = "Terminal"
-            if uri:
-                from urllib.parse import unquote, urlparse
-
-                path = unquote(urlparse(uri).path)
-                title = (
-                    self.tm.terminal_manager.osc7_tracker.parser._create_display_path(
-                        path
-                    )
-                )
+            directory = parse_directory_uri(
+                focused_terminal.get_current_directory_uri(),
+                self.tm.terminal_manager.osc7_tracker.parser,
+            )
+            title = directory.display_path if directory else "Terminal"
             parent = pane_to_replace.get_parent()
             if isinstance(parent, Adw.Bin):
                 parent.set_child(None)

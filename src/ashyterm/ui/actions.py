@@ -2,7 +2,6 @@
 
 import os
 from typing import TYPE_CHECKING, Any, List, Optional, Union
-from urllib.parse import unquote, urlparse
 
 import gi
 
@@ -13,6 +12,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Vte
 
 from ..sessions.models import LayoutItem, SessionFolder, SessionItem
 from ..utils.logger import get_logger, log_session_event
+from ..utils.osc7 import parse_directory_uri
 from ..utils.translation_utils import _
 from ..utils.logger import log_swallowed_exception
 
@@ -135,14 +135,14 @@ class WindowActions:
                 )
                 # Only use the CWD if the active terminal is a local one
                 if info and info.get("type") == "local":
-                    uri = active_terminal.get_current_directory_uri()
-                    if uri:
-                        parsed_uri = urlparse(uri)
-                        if parsed_uri.scheme == "file":
-                            working_dir = unquote(parsed_uri.path)
-                            self.logger.info(
-                                f"New local tab will open in directory: {working_dir}"
-                            )
+                    directory = parse_directory_uri(
+                        active_terminal.get_current_directory_uri()
+                    )
+                    if directory:
+                        working_dir = directory.path
+                        self.logger.info(
+                            f"New local tab will open in directory: {working_dir}"
+                        )
 
         self.window.tab_manager.create_local_tab(working_directory=working_dir)
 
