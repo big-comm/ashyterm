@@ -363,6 +363,7 @@ class TabManager:
         working_directory: Optional[str] = None,
         execute_command: Optional[str] = None,
         close_after_execute: bool = False,
+        kept_session: Optional[dict] = None,
     ) -> Optional[Vte.Terminal]:
         if session is None:
             session = SessionItem(name=title, session_type="local")
@@ -385,6 +386,7 @@ class TabManager:
             working_directory=effective_working_dir,
             execute_command=effective_command,
             close_after_execute=close_after_execute,
+            kept_session=kept_session,
         )
         if terminal:
             resolved_dir = effective_working_dir or str(Path.home())
@@ -972,12 +974,6 @@ class TabManager:
 
     def _create_file_manager(self, page):
         return self.fm_handler.create_file_manager(page)
-
-    def _calculate_file_manager_position(self, page, paned) -> int:
-        return self.fm_handler.calculate_file_manager_position(page, paned)
-
-    def _get_available_paned_height(self, paned) -> int:
-        return self.fm_handler.get_available_paned_height(paned)
 
     def _connect_paned_position_handler(self, paned, page):
         self.fm_handler.connect_paned_position_handler(paned, page)

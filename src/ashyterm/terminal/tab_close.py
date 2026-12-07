@@ -21,6 +21,7 @@ import gi
 gi.require_version("Adw", "1")
 from gi.repository import Adw
 
+from ..ptyd.shell import end_session, shell_pid
 from ..utils.translation_utils import _
 
 if TYPE_CHECKING:
@@ -56,13 +57,14 @@ def any_terminal_has_foreground_process(
     False so the user doesn't get spurious warnings; the hard path
     still waits for the child-exit event from VTE.
     """
-    from ..utils.flatpak_host import host_terminal_has_children, is_flatpak
+    from ..utils.flatpak_host import host_terminals_have_children, is_flatpak
 
     try:
         import psutil
     except ImportError:
         return False
 
+    host_terminals = []
     for terminal in terminals:
         terminal_id = getattr(terminal, "terminal_id", None)
         if not terminal_id:
@@ -71,10 +73,10 @@ def any_terminal_has_foreground_process(
         if not info:
             continue
         if is_flatpak() and info.get("type") == "local":
-            if host_terminal_has_children(terminal):
-                return True
+            # Host shells are checked together below, in one round trip.
+            host_terminals.append(terminal)
             continue
-        pid = info.get("process_id")
+        pid = shell_pid(terminal, info.get("process_id"))
         if not pid or pid == -1:
             continue
         try:
@@ -85,7 +87,7 @@ def any_terminal_has_foreground_process(
             # Process vanished between the registry read and the psutil
             # call (common during shutdown) — treat as "no child".
             continue
-    return False
+    return host_terminals_have_children(host_terminals)
 
 
 def process_terminals_for_close(
@@ -114,6 +116,7 @@ def process_terminals_for_close(
             if has_stable_running_process(info):
                 should_wait = True
 
+        end_session(terminal)
         terminal_manager.remove_terminal(terminal, force_kill_group=True)
 
     return should_wait

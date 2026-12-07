@@ -311,6 +311,64 @@ class TestGlobalOutputHighlightingReal:
         assert has_colored_span(lines[2], "warning")
 
 
+class TestHighlightingSkipsOscSequences:
+    """Color codes must never land inside an OSC sequence (issue #72).
+
+    An ESC inside an OSC aborts it in VTE and the rest of the payload is
+    drawn as text, e.g. systemd's OSC 3008 context or OSC 8 hyperlinks.
+    """
+
+    OSC8_OPEN = "\x1b]8;;https://example.com/error\x1b\\"
+    OSC8_CLOSE = "\x1b]8;;\x1b\\"
+
+    @pytest.fixture
+    def rules(self):
+        return _compile_rules_from_json(_load_json_rules("global"))
+
+    @pytest.fixture
+    def highlighter(self, rules):
+        return _make_highlighter(rules)
+
+    def test_osc3008_terminated_by_st_is_untouched(self, highlighter, rules):
+        line = "\x1b]3008;end=x;exit=success\x1b\\"
+        assert highlighter._apply_highlighting_to_line(line, rules) == line
+
+    def test_osc3008_terminated_by_bel_is_untouched(self, highlighter, rules):
+        line = "\x1b]3008;end=x;exit=failure;status=1\x07"
+        assert highlighter._apply_highlighting_to_line(line, rules) == line
+
+    def test_osc8_url_is_untouched_but_link_text_is_highlighted(
+        self, highlighter, rules
+    ):
+        line = f"{self.OSC8_OPEN}build error{self.OSC8_CLOSE}"
+        result = highlighter._apply_highlighting_to_line(line, rules)
+        assert result.startswith(self.OSC8_OPEN)
+        assert result.endswith(self.OSC8_CLOSE)
+        assert has_colored_span(result, "error")
+
+    def test_text_outside_osc_is_still_highlighted(self, highlighter, rules):
+        osc = "\x1b]3008;end=x;exit=success\x1b\\"
+        result = highlighter._apply_highlighting_to_line(f"{osc}Build failed", rules)
+        assert result.startswith(osc)
+        assert has_colored_span(result, "failed")
+
+    def test_match_enclosing_a_whole_osc_keeps_its_color(self, highlighter, rules):
+        # The greedy URL rule runs from the visible URL through the closing
+        # OSC 8; its color codes land outside the OSC, so the match is kept.
+        opener = "\x1b]8;;https://example.com/x\x1b\\"
+        line = f"{opener}see https://example.com/x{self.OSC8_CLOSE}"
+        result = highlighter._apply_highlighting_to_line(line, rules)
+        assert result.startswith(opener)
+        assert self.OSC8_CLOSE in result
+        assert has_colored_span(result, "https://example.com/x")
+
+    def test_unterminated_osc_at_end_of_line_is_untouched(self, highlighter, rules):
+        osc = "\x1b]0;error"
+        result = highlighter._apply_highlighting_to_line(f"Task done {osc}", rules)
+        assert result.endswith(osc)
+        assert has_colored_span(result, "done")
+
+
 # ============================================================================
 # 2. Command-Specific (Context) Output — Real Rules
 # ============================================================================
