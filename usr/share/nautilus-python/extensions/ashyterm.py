@@ -11,7 +11,7 @@ import os
 import re
 import shutil
 import subprocess
-from urllib.parse import urlparse, unquote
+from urllib.parse import urlparse, unquote  # noqa: TID251 - runs inside Nautilus, which cannot import ashyterm
 
 # Import 'gi' and explicitly require GTK and Nautilus versions.
 # Nautilus 50 ships only the 4.1 typelib; older releases shipped 4.0.

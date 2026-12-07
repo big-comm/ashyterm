@@ -101,14 +101,7 @@ class CommandEditorDialog(Adw.Window):
         if not self._settings_manager:
             return
 
-        gtk_theme = self._settings_manager.get("gtk_theme", "")
-        if gtk_theme != "terminal":
-            return
-
-        # Update BashTextView syntax highlighting colors
-        scheme = self._settings_manager.get_color_scheme_data()
-        palette = scheme.get("palette", [])
-        fg_color = scheme.get("foreground", "#ffffff")
+        palette, fg_color = self._settings_manager.syntax_colors()
         if palette:
             if (
                 hasattr(self, "simple_command_textview")

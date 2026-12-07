@@ -60,7 +60,7 @@ include = ["ashyterm"]
 
 [tool.ruff.lint]
 # Enable Pyflakes (F), pycodestyle (E, W), isort (I)
-select = ["E", "F", "W", "I"]
+select = ["E", "F", "W", "I", "TID251"]
 
 # E402: Module level import not at top of file
 # E501: Line too long
@@ -68,6 +68,11 @@ select = ["E", "F", "W", "I"]
 # W291 Trailing whitespace
 # W293: Blank line contains whitespace
 ignore = ["E402", "E501", "I001", "W291", "W293"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"gi.repository.Gio.AppInfo.launch_default_for_uri".msg = "Use ashyterm.utils.launcher.launch_uri, which passes the activation context."
+"gi.repository.Gio.AppInfo.launch_default_for_uri_async".msg = "Use ashyterm.utils.launcher.launch_uri, which passes the activation context."
+"urllib.parse.unquote".msg = "Use ashyterm.utils.osc7.parse_directory_uri for a terminal's directory URI."
 
 [tool.ruff.format]
 quote-style = "double"

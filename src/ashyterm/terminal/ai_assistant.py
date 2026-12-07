@@ -27,6 +27,7 @@ from .ai_provider_format import (
 )
 from .ai_providers import (
     build_local_headers as _build_local_headers,
+    get_provider as _get_provider,
     perform_openai_compat as _perform_openai_compat,
     resolve_local_url as _resolve_local_url,
 )
@@ -67,7 +68,7 @@ class TerminalAiAssistant(GObject.Object):
     }
 
     DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
-    DEFAULT_GROQ_MODEL = "llama-3.1-8b-instant"
+    DEFAULT_GROQ_MODEL = _get_provider("groq").default_model
     DEFAULT_OPENROUTER_MODEL = "openrouter/polaris-alpha"
     DEFAULT_LOCAL_MODEL = "llama3.2"
     DEFAULT_CEREBRAS_MODEL = "llama-3.3-70b"

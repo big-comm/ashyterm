@@ -84,6 +84,22 @@ def _get_terminal_menu_creator():
     return create_terminal_menu
 
 
+def _record_context_click(
+    gesture: Gtk.GestureClick, _n_press: int, x: float, y: float
+) -> None:
+    terminal = gesture.get_widget()
+    terminal._context_click = (x, y)
+
+    # VTE opens its menu while it handles this press, if it opens one at all:
+    # a program reading the mouse takes the press, and a later menu from the
+    # keyboard must not act on this position.
+    def forget() -> bool:
+        terminal._context_click = (None, None)
+        return GLib.SOURCE_REMOVE
+
+    GLib.idle_add(forget)
+
+
 def _create_terminal_menu(*args, **kwargs):
     """Create terminal menu via lazy-loaded creator."""
     return _get_terminal_menu_creator()(*args, **kwargs)
@@ -978,6 +994,14 @@ class TerminalManager(SSHLifecycleMixin, URLHandlerMixin):
             terminal.add_controller(click_controller)
             terminal.ashy_controllers.append(click_controller)
 
+            # VTE's context menu signal carries the click position, but the
+            # binding cannot read it, so the press is recorded on its way in.
+            context_click = Gtk.GestureClick(button=Gdk.BUTTON_SECONDARY)
+            context_click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+            context_click.connect("pressed", _record_context_click)
+            terminal.add_controller(context_click)
+            terminal.ashy_controllers.append(context_click)
+
             terminal.ashy_controllers.append(
                 self.paste_flow.attach_middle_click(terminal)
             )
@@ -1024,10 +1048,15 @@ class TerminalManager(SSHLifecycleMixin, URLHandlerMixin):
         if terminal_id is None:
             return
 
+        # A menu opened from the keyboard has no position to look for a link at.
+        click_x, click_y = getattr(terminal, "_context_click", (None, None))
+        terminal._context_click = (None, None)
         menu_model = _create_terminal_menu(
             terminal,
             terminal_id,
             settings_manager=self.settings_manager,
+            click_x=click_x,
+            click_y=click_y,
             remote_files_available=self.get_remote_file_target(terminal) is not None,
         )
         terminal.set_context_menu_model(menu_model)
