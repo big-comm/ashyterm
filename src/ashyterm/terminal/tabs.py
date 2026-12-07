@@ -20,6 +20,7 @@ from ..settings.manager import SettingsManager as SettingsManagerType
 from ..utils.accessibility import set_label as a11y_label
 from ..utils.icons import icon_button
 from ..utils.logger import get_logger
+from ..utils.osc7 import parse_directory_uri
 from ..utils.sound import SOUND_NONE, play_notification_sound
 from ..utils.translation_utils import _
 from .banner_manager import BannerManager
@@ -894,18 +895,8 @@ class TabManager:
 
     def _get_terminal_working_directory(self, terminal: Vte.Terminal) -> Optional[str]:
         """Returns the terminal's current working directory path, if available."""
-        uri = terminal.get_current_directory_uri()
-        if not uri:
-            return None
-
-        try:
-            path, _ = GLib.filename_from_uri(uri)
-            return path
-        except (TypeError, ValueError) as error:
-            self.logger.debug(
-                f"Could not resolve working directory from '{uri}': {error}"
-            )
-            return None
+        directory = parse_directory_uri(terminal.get_current_directory_uri())
+        return directory.path if directory else None
 
     def _is_widget_in_filemanager(self, widget: Gtk.Widget) -> bool:
         return self.fm_handler.is_widget_in_filemanager(widget)
@@ -1264,15 +1255,12 @@ class TabManager:
                 terminals = self.get_all_terminals_in_page(page)
                 if terminals:
                     main_terminal = terminals[0]
-                    uri = main_terminal.get_current_directory_uri()
-                    if uri:
-                        from urllib.parse import unquote, urlparse
-
-                        path = unquote(urlparse(uri).path)
-                        display_path = self.terminal_manager.osc7_tracker.parser._create_display_path(
-                            path
-                        )
-                        self.set_tab_title(page, display_path)
+                    directory = parse_directory_uri(
+                        main_terminal.get_current_directory_uri(),
+                        self.terminal_manager.osc7_tracker.parser,
+                    )
+                    if directory:
+                        self.set_tab_title(page, directory.display_path)
                     else:
                         self.set_tab_title(page, tab._base_title)
                 else:

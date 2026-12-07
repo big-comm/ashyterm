@@ -5,7 +5,7 @@ import time
 import weakref
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import gi
 
@@ -491,6 +491,17 @@ class SettingsManager:
         scheme_name = self.get_color_scheme_name()
         all_schemes = self.get_all_schemes()
         return all_schemes.get(scheme_name, all_schemes[self.get_scheme_order()[0]])
+
+    def syntax_colors(self) -> Tuple[Optional[List[str]], str]:
+        """Palette and foreground for highlighting commands in the interface.
+
+        Only the "terminal" app theme dresses them in the terminal's scheme;
+        every other theme gets no palette, which means the built-in colors.
+        """
+        if self.get("gtk_theme", "") != "terminal":
+            return None, "#ffffff"
+        scheme = self.get_color_scheme_data()
+        return scheme.get("palette") or None, scheme.get("foreground", "#ffffff")
 
     def _calculate_adaptive_alpha(
         self, base_color_hex: str, user_transparency: float

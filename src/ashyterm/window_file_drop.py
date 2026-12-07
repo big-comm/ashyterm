@@ -10,6 +10,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib
 
 from .utils.translation_utils import _
+from .utils.osc7 import parse_directory_uri
 
 
 class FileDragDropManager:
@@ -57,16 +58,11 @@ class FileDragDropManager:
 
     def _get_remote_dir_from_terminal(self, terminal):
         """Try to get the current remote directory from the terminal."""
-        from urllib.parse import unquote, urlparse
-
         try:
-            uri = terminal.get_current_directory_uri()
-            if uri:
-                parsed_uri = urlparse(uri)
-                if parsed_uri.scheme == "file":
-                    remote_dir = unquote(parsed_uri.path)
-                    self.logger.info(f"Got remote directory from OSC7: {remote_dir}")
-                    return remote_dir
+            directory = parse_directory_uri(terminal.get_current_directory_uri())
+            if directory:
+                self.logger.info(f"Got remote directory from OSC7: {directory.path}")
+                return directory.path
         except Exception as e:
             self.logger.debug(f"Could not get terminal directory URI: {e}")
         return None

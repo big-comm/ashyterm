@@ -72,16 +72,12 @@ class ShellInputHighlighter:
             self._dark_theme = settings.get("shell_input_dark_theme", "blinds-dark")
             self._light_theme = settings.get("shell_input_light_theme", "blinds-light")
 
-            gtk_theme = settings.get("gtk_theme", "")
-            if gtk_theme == "terminal":
-                scheme = settings.get_color_scheme_data()
-                self._palette = scheme.get("palette", [])
-                self._foreground = scheme.get("foreground", _DEFAULT_FG)
-                self._background = scheme.get("background", _DEFAULT_BG)
-            else:
-                self._palette = None
-                self._foreground = _DEFAULT_FG
-                self._background = _DEFAULT_BG
+            self._palette, self._foreground = settings.syntax_colors()
+            self._background = (
+                settings.get_color_scheme_data().get("background", _DEFAULT_BG)
+                if self._palette
+                else _DEFAULT_BG
+            )
 
             if self._enabled:
                 config_key = f"{self._theme_mode}:{self._theme}:{self._dark_theme}:{self._light_theme}:{self._background}"

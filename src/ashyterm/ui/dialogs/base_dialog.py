@@ -722,3 +722,28 @@ def validate_directory_path(
         entry.add_css_class("error")
         validation_errors.append(_("Invalid path format"))
         return False
+
+
+def remember_window_size(
+    window: Gtk.Window,
+    width_key: str,
+    height_key: str,
+    default_width: int,
+    default_height: int,
+) -> None:
+    """Open ``window`` at the size it last closed with, and store it on close."""
+    from ...settings.manager import get_settings_manager
+
+    settings = get_settings_manager()
+    window.set_default_size(
+        settings.get(width_key, default_width), settings.get(height_key, default_height)
+    )
+
+    def save_size(closing: Gtk.Window) -> bool:
+        width, height = closing.get_width(), closing.get_height()
+        if (settings.get(width_key, 0), settings.get(height_key, 0)) != (width, height):
+            settings.set(width_key, width, save_immediately=False)
+            settings.set(height_key, height)
+        return False
+
+    window.connect("close-request", save_size)

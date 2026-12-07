@@ -20,6 +20,7 @@ from typing import Any, NamedTuple, Optional
 from urllib.parse import quote
 
 from ..sessions.models import SessionItem
+from ..utils.launcher import launch_uri
 from ..utils.logger import get_logger
 from ..utils.osc7 import parse_directory_uri
 
@@ -158,9 +159,9 @@ def launch_file_manager_for_uri(uri: str) -> bool:
     try:
         if app_info is not None:
             _logger.info(f"Opening {uri} with {app_info.get_id()}")
-            return bool(app_info.launch_uris([uri], None))
-        _logger.info(f"No file manager registered; using default handler for {uri}")
-        return bool(Gio.AppInfo.launch_default_for_uri(uri, None))
+        else:
+            _logger.info(f"No file manager registered; using default handler for {uri}")
+        return launch_uri(uri, app_info)
     except Exception as exc:
         _logger.error(f"Failed to open {uri} in the file manager: {exc}")
         return False

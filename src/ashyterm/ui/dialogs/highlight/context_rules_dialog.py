@@ -7,13 +7,13 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, GObject, Gtk
 
 from ....settings.highlights import HighlightRule, get_highlight_manager
-from ....settings.manager import get_settings_manager
 from ....utils.icons import icon_image
 from ....utils.translation_utils import _
 from ...widgets.action_rows import ManagedListRow
 from ..base_dialog import (
     BaseDialog,
     create_icon_button,
+    remember_window_size,
     show_delete_confirmation_dialog,
 )
 from ._constants import get_rule_subtitle
@@ -41,10 +41,6 @@ class ContextRulesDialog(BaseDialog):
     _DEFAULT_HEIGHT = 600
 
     def __init__(self, parent: Gtk.Widget, context_name: str):
-        settings = get_settings_manager()
-        saved_width = settings.get(self._SIZE_KEY_WIDTH, self._DEFAULT_WIDTH)
-        saved_height = settings.get(self._SIZE_KEY_HEIGHT, self._DEFAULT_HEIGHT)
-
         parent_window = None
         if isinstance(parent, Gtk.Window):
             parent_window = parent
@@ -57,8 +53,13 @@ class ContextRulesDialog(BaseDialog):
             parent_window,
             _("Command: {}").format(context_name),
             auto_setup_toolbar=True,
-            default_width=saved_width,
-            default_height=saved_height,
+        )
+        remember_window_size(
+            self,
+            self._SIZE_KEY_WIDTH,
+            self._SIZE_KEY_HEIGHT,
+            self._DEFAULT_WIDTH,
+            self._DEFAULT_HEIGHT,
         )
 
         self._parent = parent
@@ -66,25 +67,8 @@ class ContextRulesDialog(BaseDialog):
         self._manager = get_highlight_manager()
         self._context_rule_rows: list[Adw.ActionRow] = []
 
-        self.connect("close-request", self._on_close_request)
-
         self._setup_ui()
         self._load_context_data()
-
-    def _on_close_request(self, window) -> bool:
-        """Save window size when closing."""
-        settings = get_settings_manager()
-        width = self.get_width()
-        height = self.get_height()
-
-        if (
-            settings.get(self._SIZE_KEY_WIDTH, 0) != width
-            or settings.get(self._SIZE_KEY_HEIGHT, 0) != height
-        ):
-            settings.set(self._SIZE_KEY_WIDTH, width)
-            settings.set(self._SIZE_KEY_HEIGHT, height)
-
-        return False
 
     def _setup_ui(self) -> None:
         """Setup the dialog UI components."""
