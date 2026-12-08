@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Dict, List
 
 import gi
@@ -12,7 +13,12 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
 from ...utils.translation_utils import _
-from ..command_palette_entries import PaletteEntry, build_entries, filter_entries
+from ..command_palette_entries import (
+    PaletteEntry,
+    build_entries,
+    filter_entries,
+    query_terms,
+)
 
 _KIND_TITLES = {
     "tab": lambda: _("Tabs"),
@@ -34,6 +40,31 @@ def _dot_provider(color: str) -> Gtk.CssProvider:
         provider.load_from_string(f".palette-tab-dot {{ background-color: {color}; }}")
         _dot_providers[color] = provider
     return provider
+
+
+def _highlight_markup(text: str, terms: List[str], color: str) -> str:
+    """Pango markup of ``text`` with every occurrence of a term in bold ``color``."""
+    if not terms:
+        return GLib.markup_escape_text(text)
+    longest_first = sorted(terms, key=len, reverse=True)
+    pattern = re.compile("|".join(map(re.escape, longest_first)), re.IGNORECASE)
+    parts = []
+    end = 0
+    for match in pattern.finditer(text):
+        parts.append(GLib.markup_escape_text(text[end : match.start()]))
+        found = GLib.markup_escape_text(match.group())
+        parts.append(f'<span weight="bold" foreground="{color}">{found}</span>')
+        end = match.end()
+    parts.append(GLib.markup_escape_text(text[end:]))
+    return "".join(parts)
+
+
+def _accent_hex() -> str:
+    rgba = Adw.StyleManager.get_default().get_accent_color_rgba()
+    red, green, blue = (
+        round(channel * 255) for channel in (rgba.red, rgba.green, rgba.blue)
+    )
+    return f"#{red:02x}{green:02x}{blue:02x}"
 
 
 class CommandPalette(Adw.Dialog):
@@ -106,16 +137,21 @@ class CommandPalette(Adw.Dialog):
         self._refresh()
 
     def _refresh(self) -> None:
-        self._visible = filter_entries(self._entries, self.search_entry.get_text())
+        query = self.search_entry.get_text()
+        self._visible = filter_entries(self._entries, query)
+        _kinds, terms = query_terms(query)
+        accent = _accent_hex()
         self.list_box.remove_all()
         for entry in self._visible:
-            self.list_box.append(self._make_row(entry))
+            self.list_box.append(self._make_row(entry, terms, accent))
         self._stack.set_visible_child_name("list" if self._visible else "empty")
         first = self.list_box.get_row_at_index(0)
         if first is not None:
             self.list_box.select_row(first)
 
-    def _make_row(self, entry: PaletteEntry) -> Gtk.ListBoxRow:
+    def _make_row(
+        self, entry: PaletteEntry, terms: List[str], accent: str
+    ) -> Gtk.ListBoxRow:
         box = Gtk.Box(spacing=12, margin_top=6, margin_bottom=6)
         icon = Gtk.Overlay(child=Gtk.Image(icon_name=entry.icon_name))
         if entry.color:
@@ -132,22 +168,30 @@ class CommandPalette(Adw.Dialog):
         box.append(icon)
         texts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
         texts.append(
-            Gtk.Label(label=entry.title, xalign=0.0, ellipsize=Pango.EllipsizeMode.END)
+            Gtk.Label(
+                label=_highlight_markup(entry.title, terms, accent),
+                use_markup=True,
+                xalign=0.0,
+                ellipsize=Pango.EllipsizeMode.END,
+            )
         )
         if entry.subtitle:
             texts.append(
                 Gtk.Label(
-                    label=entry.subtitle,
+                    label=_highlight_markup(entry.subtitle, terms, accent),
+                    use_markup=True,
                     xalign=0.0,
-                    ellipsize=Pango.EllipsizeMode.END,
+                    ellipsize=Pango.EllipsizeMode.MIDDLE,
                     css_classes=["dim-label", "caption"],
                 )
             )
         box.append(texts)
         if entry.tag_color:
             box.append(self._make_group_chip(entry))
-        if entry.accel:
-            box.append(Gtk.Label(label=entry.accel, css_classes=["dim-label"]))
+        if entry.accel or entry.note:
+            box.append(
+                Gtk.Label(label=entry.accel or entry.note, css_classes=["dim-label"])
+            )
         row = Gtk.ListBoxRow(child=box)
         row.entry = entry
         return row
@@ -173,16 +217,20 @@ class CommandPalette(Adw.Dialog):
         if before is not None and before.entry.kind == row.entry.kind:
             row.set_header(None)
             return
-        row.set_header(
+        header = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        if before is not None:
+            header.append(Gtk.Separator(margin_top=6, margin_bottom=4))
+        header.append(
             Gtk.Label(
                 label=_KIND_TITLES[row.entry.kind](),
                 xalign=0.0,
                 css_classes=["heading", "dim-label"],
                 margin_start=6,
-                margin_top=8 if before is not None else 2,
+                margin_top=2,
                 margin_bottom=2,
             )
         )
+        row.set_header(header)
 
     def _activate_selected(self) -> None:
         row = self.list_box.get_selected_row()

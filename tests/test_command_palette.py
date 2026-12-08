@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from ashyterm.terminal.tab_groups import TabGroupManager
 from ashyterm.ui import command_palette_entries
 from ashyterm.ui.command_palette_entries import PaletteEntry, filter_entries
+from ashyterm.ui.dialogs.command_palette import _highlight_markup
 
 
 def _entry(kind: str, title: str, subtitle: str = "") -> PaletteEntry:
@@ -78,6 +79,7 @@ def _tab(title: str, connection: str = "", color: str | None = None):
 def _window_with_tabs(tabs: list, groups: TabGroupManager, activated: list):
     tab_manager = SimpleNamespace(
         tabs=tabs,
+        active_tab=tabs[0],
         group_manager=groups,
         get_tab_id=lambda tab: str(id(tab)),
         set_active_tab=activated.append,
@@ -86,7 +88,7 @@ def _window_with_tabs(tabs: list, groups: TabGroupManager, activated: list):
 
 
 def test_open_tabs_listed_and_activated() -> None:
-    local = _tab("~/projects")
+    local = _tab("~/src/ashyterm")
     remote = _tab("prod-api", "deploy@api.prod.example", "rgba(255,0,0,1.00)")
     groups = TabGroupManager()
     groups.create_group("Servers", "#62a0ea", [str(id(remote))])
@@ -103,10 +105,21 @@ def test_open_tabs_listed_and_activated() -> None:
         "Servers",
         "#62a0ea",
     )
-    assert (entries[0].subtitle, entries[0].color, entries[0].tag) == ("", "", "")
+    assert (entries[0].title, entries[0].subtitle) == ("ashyterm", "~/src/ashyterm")
+    assert (entries[0].note, entries[1].note) == ("Current tab", "")
+    assert (entries[0].color, entries[0].tag) == ("", "")
     assert filter_entries(entries + ENTRIES, "prod")[0] is found[0]
     found[0].activate()
     assert activated == [remote]
+
+
+def test_highlight_escapes_and_marks_matches() -> None:
+    markup = _highlight_markup("A&B ~/Ashy/ashyterm", ["ashy"], "#3584e4")
+
+    bold = '<span weight="bold" foreground="#3584e4">{}</span>'
+    expected = "A&amp;B ~/{}/{}term".format(bold.format("Ashy"), bold.format("ashy"))
+    assert markup == expected
+    assert _highlight_markup("a<b", [], "#000000") == "a&lt;b"
 
 
 if __name__ == "__main__":

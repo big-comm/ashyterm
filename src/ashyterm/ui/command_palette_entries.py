@@ -4,7 +4,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Callable, List, Optional, Tuple
+from pathlib import PurePosixPath
+from typing import TYPE_CHECKING, Callable, List, Optional, Set, Tuple
 
 import gi
 
@@ -34,6 +35,7 @@ class PaletteEntry:
     icon_name: str
     activate: Callable[[], None]
     accel: str = ""
+    note: str = ""  # shown where the accelerator goes, for entries without one
     color: str = ""  # CSS color of the tab, shown as a dot
     tag: str = ""  # tab group name, shown as a chip in tag_color
     tag_color: str = ""
@@ -202,15 +204,25 @@ def _tab_entries(window: "CommTerminalWindow") -> List[PaletteEntry]:
     for tab in tab_manager.tabs:
         session = tab.session_item
         group = tab_manager.group_manager.get_group_for_tab(tab_manager.get_tab_id(tab))
+        label = tab.label_widget.get_text()
+        if tab._is_local:
+            # A local tab is named after its directory; the folder name tells
+            # tabs apart faster than paths sharing a long prefix.
+            title = PurePosixPath(label).name or label
+            subtitle = label if title != label else ""
+            icon_name = "utilities-terminal-symbolic"
+        else:
+            title = label
+            subtitle = session.get_connection_string()
+            icon_name = "network-server-symbolic"
         entries.append(
             PaletteEntry(
                 kind="tab",
-                title=tab.label_widget.get_text(),
-                subtitle="" if tab._is_local else session.get_connection_string(),
-                icon_name="utilities-terminal-symbolic"
-                if tab._is_local
-                else "network-server-symbolic",
+                title=title,
+                subtitle=subtitle,
+                icon_name=icon_name,
                 activate=lambda t=tab: tab_manager.set_active_tab(t),
+                note=_("Current tab") if tab is tab_manager.active_tab else "",
                 color=session.tab_color or "",
                 tag=group.name if group else "",
                 tag_color=group.color if group else "",
@@ -307,16 +319,20 @@ _KIND_ORDER = {
 }
 
 
-def filter_entries(entries: List[PaletteEntry], query: str) -> List[PaletteEntry]:
-    """Every word of the query must match; grouped by kind, title prefixes first."""
+def query_terms(query: str) -> Tuple[Optional[Set[str]], List[str]]:
+    """The kinds a prefix restricts the query to, and its casefolded words."""
     query = query.strip()
     kinds = None
     if query.startswith(SESSION_PREFIX):
         kinds, query = {"tab", "session", "layout"}, query[1:]
     elif query.startswith(ACTION_PREFIX):
         kinds, query = {"action", "setting"}, query[1:]
-    terms = query.casefold().split()
+    return kinds, query.casefold().split()
 
+
+def filter_entries(entries: List[PaletteEntry], query: str) -> List[PaletteEntry]:
+    """Every word of the query must match; grouped by kind, title prefixes first."""
+    kinds, terms = query_terms(query)
     matched = []
     for index, entry in enumerate(entries):
         if kinds and entry.kind not in kinds:
