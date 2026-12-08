@@ -61,6 +61,7 @@ SHORTCUT_DATA = [
     {
         "group_title": _("Application &amp; Window"),
         "shortcuts": [
+            ("command-palette", _("Command Palette")),
             ("toggle-sidebar", _("Sessions Panel")),
             ("manage-session-visibility", _("Gerenciar favoritos")),
             ("hide-session", _("Ocultar favorito selecionado")),

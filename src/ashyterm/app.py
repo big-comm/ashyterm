@@ -233,9 +233,6 @@ class CommTerminalApp(Adw.Application):
     def _setup_keyboard_shortcuts(self) -> None:
         """Set up application-level keyboard shortcuts."""
         try:
-            self.set_accels_for_action("app.quit", ["<Control><Shift>q"])
-            self.set_accels_for_action("app.preferences", ["<Control><Shift>comma"])
-            self.set_accels_for_action("win.command-palette", ["<Control><Shift>p"])
             self._update_window_shortcuts()
             # React to live shortcut changes in Preferences without restart.
             if self.settings_manager is not None:
@@ -256,39 +253,18 @@ class CommTerminalApp(Adw.Application):
                 self.logger.debug(f"Shortcut refresh failed after '{key}' change: {e}")
 
     def _update_window_shortcuts(self) -> None:
-        """Update window-level keyboard shortcuts from settings."""
+        """Apply every configured shortcut, defaults included, to its action."""
         try:
             if not self.settings_manager:
                 return
-            shortcut_actions = [
-                "new-local-tab",
-                "close-tab",
-                "copy",
-                "paste",
-                "select-all",
-                "clear-session",
-                "toggle-sidebar",
-                "toggle-file-manager",
-                "toggle-search",
-                "show-command-manager",
-                "new-window",
-                "zoom-in",
-                "zoom-out",
-                "zoom-reset",
-                "split-horizontal",
-                "split-vertical",
-                "close-pane",
-                "next-tab",
-                "previous-tab",
-                "toggle-broadcast",
-                "ai-assistant",
-            ]
-            for action_name in shortcut_actions:
-                shortcut = self.settings_manager.get_shortcut(action_name)
+            shortcuts = self.settings_manager.get("shortcuts", {})
+            for action_name, shortcut in shortcuts.items():
                 accels = [shortcut] if shortcut else []
                 if action_name == "zoom-in":
                     accels.append("<Control>equal")
-                self.set_accels_for_action(f"win.{action_name}", accels)
+                # Quit is the only shortcut whose action lives on the app.
+                prefix = "app" if action_name == "quit" else "win"
+                self.set_accels_for_action(f"{prefix}.{action_name}", accels)
         except Exception as e:
             self.logger.error(f"Failed to update window shortcuts: {e}")
 
