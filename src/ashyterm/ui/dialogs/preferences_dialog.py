@@ -1,7 +1,7 @@
 # ashyterm/ui/dialogs/preferences_dialog.py
 
 from types import MethodType
-from typing import Any, Callable
+from typing import Any, Callable, cast
 
 import gi
 
@@ -30,7 +30,7 @@ def _weak_handler(method: MethodType, *leading: Any) -> Callable[..., Any]:
     """
     # A GObject weak reference, not weakref: PyGObject drops the Python wrapper
     # of a live object and rebuilds it on demand, which kills a weakref early.
-    dialog = method.__self__.weak_ref()
+    dialog = cast(GObject.Object, method.__self__).weak_ref()
     function = method.__func__
     return lambda *args: function(dialog(), *leading, *args)
 
