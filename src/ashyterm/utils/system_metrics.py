@@ -25,6 +25,7 @@ from typing import (
     Optional,
     Protocol,
     Tuple,
+    cast,
 )
 
 from .logger import get_logger
@@ -1036,7 +1037,7 @@ class RemoteMetricsCollector:
         metrics: SystemMetrics = _metrics_from_fields(fields)
         latency_ms = remote_latency_ms(fields, elapsed)
         self._sampled_once = True
-        return replace(metrics, latency_ms=latency_ms)
+        return cast(SystemMetrics, replace(metrics, latency_ms=latency_ms))
 
 
 # ---------------------------------------------------------------------------
@@ -1097,29 +1098,38 @@ class MetricsPoller:
         failures = 0
         ever_sampled = False
         last_error: Optional[str] = None
-        max_wait = max(_MAX_BACKOFF_SECONDS, self._interval)
         while not stop.is_set():
             try:
                 metrics = self._collector.sample()
             except Exception as exc:
-                message = str(exc) or type(exc).__name__
                 failures += 1
-                wait = self._failure_wait(failures, ever_sampled, max_wait)
-                if message != last_error:
-                    last_error = message
-                    if not stop.is_set():
-                        self._deliver(on_error, message)
+                last_error, wait = self._on_failure(
+                    exc, failures, ever_sampled, last_error, stop, on_error
+                )
             else:
-                failures = 0
-                ever_sampled = True
-                last_error = None
+                failures, ever_sampled, last_error = 0, True, None
                 wait = self._interval
                 if not stop.is_set():
                     self._deliver(on_sample, metrics)
             self._wake.wait(wait)
             self._wake.clear()
-            if stop.is_set():
-                break
+
+    def _on_failure(
+        self,
+        exc: Exception,
+        failures: int,
+        ever_sampled: bool,
+        last_error: Optional[str],
+        stop: threading.Event,
+        on_error: Callable[[str], None],
+    ) -> Tuple[Optional[str], float]:
+        """Report a new error once; return (last_error, seconds to wait)."""
+        message = str(exc) or type(exc).__name__
+        max_wait = max(_MAX_BACKOFF_SECONDS, self._interval)
+        wait = self._failure_wait(failures, ever_sampled, max_wait)
+        if message != last_error and not stop.is_set():
+            self._deliver(on_error, message)
+        return message, wait
 
     def _failure_wait(self, failures: int, ever_sampled: bool, max_wait: float) -> float:
         """Exponential backoff; the first attempts retry quickly at startup."""
