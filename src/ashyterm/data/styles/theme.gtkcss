@@ -1,0 +1,6 @@
+/* GTK4/libadwaita stylesheet (not web CSS: the .gtkcss extension keeps
+   web-CSS linters away from @define-color). */
+
+/* Accent for highlights; the terminal theme overrides it with the color
+   scheme's accent (ThemeEngine._get_chrome_css) */
+@define-color ashy_accent @accent_bg_color;

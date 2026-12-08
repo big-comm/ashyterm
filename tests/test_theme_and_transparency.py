@@ -120,15 +120,14 @@ class TestThemeEngineCSS:
         assert "rgba(" not in css
         assert "#282828" in css
 
-    def test_root_vars_skips_very_dark_backgrounds(self):
+    def test_root_vars_cover_very_dark_backgrounds(self):
         from ashyterm.utils.theme_engine import ThemeEngine
 
-        # Very dark background (luminance < 0.05)
         scheme = {"background": "#050505", "foreground": "#ffffff"}
         params = ThemeEngine.get_theme_params(scheme)
         css = ThemeEngine._get_root_vars_css(params, "terminal")
 
-        assert css == ""
+        assert "--window-bg-color: #050505" in css
 
     def test_popover_selectors_unified(self):
         """Both ashyterm-popover and sidebar-popover must have styled CSS."""
