@@ -1,5 +1,6 @@
 # ashyterm/ui/dialogs/base_dialog.py
 
+import weakref
 from typing import Callable, List, Optional
 
 import gi
@@ -11,6 +12,31 @@ from gi.repository import Adw, Gdk, GLib, Gtk
 from ...settings.config import get_config_paths
 from ...utils.logger import get_logger
 from ...utils.translation_utils import _
+
+
+def close_on_escape(window: Gtk.Window) -> None:
+    """Close ``window`` on Escape, like Adw.Dialog.
+
+    Bubble phase, so an open popover closes itself first. Holds a weak
+    reference: a closure over ``window`` stored on its own controller would
+    create a cycle that crashed PyGObject during window destruction.
+    """
+    window_ref = weakref.ref(window)
+
+    def on_key_pressed(_controller, keyval, _keycode, state) -> bool:
+        target = window_ref()
+        if (
+            target is None
+            or keyval != Gdk.KEY_Escape
+            or state & Gtk.accelerator_get_default_mod_mask()
+        ):
+            return Gdk.EVENT_PROPAGATE
+        target.close()
+        return Gdk.EVENT_STOP
+
+    controller = Gtk.EventControllerKey()
+    controller.connect("key-pressed", on_key_pressed)
+    window.add_controller(controller)
 
 
 class BaseDialog(Adw.Window):

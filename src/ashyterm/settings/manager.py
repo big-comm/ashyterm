@@ -582,18 +582,9 @@ class SettingsManager:
         # Always apply sidebar foreground color from color scheme.
         # Sidebar popover doesn't inherit VTE terminal colors, so we must
         # explicitly set the foreground to match the user's color scheme.
-        color_scheme = self.get_color_scheme_data()
-        bg_hex = color_scheme.get("background", "#000000")
-        sidebar_hex = color_scheme.get("headerbar_background", bg_hex)
-
         sidebar_css_parts = []
         if user_transparency > 0:
-            alpha = self._calculate_adaptive_alpha(bg_hex, user_transparency)
-            sr, sg, sb = int(sidebar_hex[1:3], 16), int(sidebar_hex[3:5], 16), int(sidebar_hex[5:7], 16)
-            sidebar_rgba = f"rgba({sr}, {sg}, {sb}, {alpha:.4f})"
-            sidebar_css_parts.append(
-                f".sidebar-container {{ background-color: {sidebar_rgba}; }}"
-            )
+            # The panel's own color comes from ThemeEngine's chrome rules
             sidebar_css_parts.append(
                 ".sidebar-toolbar { background-color: transparent; }"
             )

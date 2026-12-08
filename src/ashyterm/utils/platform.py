@@ -222,3 +222,46 @@ def ensure_directory_exists(directory: Union[str, Path], mode: int = 0o755) -> b
         logger = get_logger("ashyterm.platform.directory")
         logger.error(f"Failed to ensure directory exists: {directory}: {e}")
         raise ConfigError(f"Failed to create directory: {directory}")
+
+
+def _read_os_release() -> Dict[str, str]:
+    """Read /etc/os-release as a key/value mapping (empty when unavailable)."""
+    data: Dict[str, str] = {}
+    try:
+        for raw_line in Path("/etc/os-release").read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            data[key] = value.strip().strip('"').strip("'")
+    except OSError:
+        return {}
+    return data
+
+
+def _version_tuple(version: str) -> tuple:
+    parts = []
+    for piece in version.split(".")[:2]:
+        digits = "".join(ch for ch in piece if ch.isdigit())
+        parts.append(int(digits) if digits else 0)
+    return tuple(parts + [0] * (2 - len(parts)))
+
+
+def is_ubuntu_at_least(major: int, minor: int) -> bool:
+    """True when the distro is Ubuntu and its version is >= major.minor."""
+    info = _read_os_release()
+    if info.get("ID", "").strip().lower() != "ubuntu":
+        return False
+    return _version_tuple(info.get("VERSION_ID", "")) >= (major, minor)
+
+
+def should_use_native_tooltips() -> bool:
+    """Use native GTK tooltips where the popover ones are unstable.
+
+    ASHYTERM_NATIVE_TOOLTIPS=1 forces them; Ubuntu 25.10+ uses them because of
+    popover flicker reported in the field.
+    """
+    env_value = os.environ.get("ASHYTERM_NATIVE_TOOLTIPS", "").strip().lower()
+    if env_value in {"1", "true", "yes", "on"}:
+        return True
+    return is_ubuntu_at_least(25, 10)

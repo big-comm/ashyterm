@@ -1,5 +1,7 @@
 """Tests for sidebar_builder."""
 
+import tempfile
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -8,6 +10,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk
 
+from ashyterm.data.connection_history import ConnectionHistory
 from ashyterm.ui.sidebar_builder import build_sidebar
 
 
@@ -16,7 +19,13 @@ def _stub_builder() -> SimpleNamespace:
     session_tree = MagicMock()
     # Real Gtk widget since scrolled.set_child rejects MagicMock.
     session_tree.get_widget = MagicMock(return_value=Gtk.Box())
+    session_tree.filter_model.get_n_items = MagicMock(return_value=1)
+    history_path = Path(tempfile.mkdtemp()) / "history.json"
     return SimpleNamespace(
+        window=SimpleNamespace(
+            connection_history=ConnectionHistory(history_path),
+            _on_history_session_activated=lambda *_args: None,
+        ),
         tooltip_helper=MagicMock(),
         session_tree=session_tree,
         # Fields the builder will write back onto us.
@@ -29,6 +38,10 @@ def _stub_builder() -> SimpleNamespace:
         sidebar_main_stack=None,
         sidebar_content_stack=None,
         inline_context_menu_box=None,
+        sidebar_pages=None,
+        pin_sidebar_button=None,
+        history_panel=None,
+        monitor_panel=None,
     )
 
 
@@ -58,8 +71,8 @@ class TestBuildSidebar:
         builder = _stub_builder()
         build_sidebar(builder)
 
-        # Five action buttons each get a tooltip via tooltip_helper.
-        assert builder.tooltip_helper.add_tooltip.call_count == 5
+        # Five action buttons plus the pin toggle each get a tooltip.
+        assert builder.tooltip_helper.add_tooltip.call_count == 6
 
     def test_remove_button_gets_destructive_class(self):
         builder = _stub_builder()

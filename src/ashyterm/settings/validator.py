@@ -28,6 +28,7 @@ from .scrolling import SCROLL_MODES
 _BOOLEAN_SETTINGS = (
     "sidebar_visible",
     "auto_hide_sidebar",
+    "status_bar_visible",
     "scroll_on_output",
     "scroll_on_keystroke",
     "osc52_clipboard_enabled",

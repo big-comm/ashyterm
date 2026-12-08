@@ -54,10 +54,11 @@ class TestFlippableAttrs:
             "file_manager_button",
             "command_manager_button",
             "search_button",
+            "broadcast_button",
+            "rail_toggle_button",
             "ai_assistant_button",
             "cleanup_button",
             "menu_button",
-            "new_tab_button",
         }
         assert set(_FLIPPABLE_ATTR_NAMES) == expected
 

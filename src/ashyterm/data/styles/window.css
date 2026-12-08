@@ -53,12 +53,34 @@
     color: @accent_fg_color;
 }
 
+/* Accent for header/rail/dialog highlights; the terminal theme overrides it
+   with the color scheme's accent (ThemeEngine._get_chrome_css) */
+@define-color ashy_accent @accent_bg_color;
+
 /* Header bar styles */
 headerbar.main-header-bar {
-    min-height: 0;
+    min-height: 40px;
     padding: 0;
     border: none;
+    border-bottom: 1px solid alpha(@ashy_accent, 0.35);
     box-shadow: none;
+}
+
+headerbar.main-header-bar button {
+    border-radius: 10px;
+}
+
+headerbar.main-header-bar togglebutton:checked {
+    background: alpha(@ashy_accent, 0.35);
+}
+
+headerbar.main-header-bar:backdrop > windowhandle {
+    filter: opacity(0.9);
+}
+
+/* Secondary text stays readable on every scheme */
+headerbar.main-header-bar .subtitle {
+    opacity: 0.8;
 }
 
 .main-header-bar box {
@@ -191,7 +213,14 @@ popover.menu separator {
 }
 
 .sidebar-search entry {
-    border-radius: 6px;
+    border-radius: 12px;
+    min-height: 34px;
+    border: 1px solid alpha(currentColor, 0.10);
+    background: alpha(currentColor, 0.04);
+}
+
+.sidebar-search placeholder {
+    opacity: 0.8;
 }
 
 .sidebar-session-tree viewport {
@@ -203,18 +232,20 @@ popover.menu separator {
 }
 
 .sidebar-session-tree row {
-    padding: 4px 12px;
+    padding: 0;
     margin: 1px 8px;
-    border-radius: 4px;
+    border-radius: 10px;
+    background: transparent;
     transition: background-color 150ms ease;
 }
 
 .sidebar-session-tree row:hover {
-    background-color: alpha(currentColor, 0.08);
+    background-color: alpha(currentColor, 0.05);
 }
 
 .sidebar-session-tree row:selected {
-    background-color: alpha(currentColor, 0.12);
+    background: alpha(@ashy_accent, 0.16);
+    box-shadow: inset 0 0 0 1px alpha(@ashy_accent, 0.75);
 }
 
 .sidebar-session-tree row:selected:hover {
@@ -240,7 +271,6 @@ popover.sidebar-popover>arrow {
 
 /* Sidebar container - simple box layout */
 .sidebar-container {
-    min-width: 350px;
     background: var(--sidebar-bg-color, @view_bg_color);
 }
 
@@ -251,10 +281,10 @@ popover.sidebar-popover>arrow {
 }
 
 .sidebar-toolbar button {
-    min-width: 32px;
-    min-height: 32px;
-    padding: 6px;
-    margin: 2px;
+    min-width: 28px;
+    min-height: 28px;
+    padding: 4px;
+    margin: 0;
     border-radius: 4px;
     transition: background-color 150ms ease;
     border: none;

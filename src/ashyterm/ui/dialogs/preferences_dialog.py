@@ -189,6 +189,17 @@ class PreferencesDialog(Adw.PreferencesWindow):
         )
         misc_group.add(auto_hide_sidebar_row)
 
+        status_bar_row = Adw.SwitchRow(
+            title=_("Status Bar"),
+            subtitle=_("Connection, CPU/RAM/disk, encoding and font at the bottom of the window."),
+        )
+        status_bar_row.set_active(self.settings_manager.get("status_bar_visible", True))
+        status_bar_row.connect(
+            "notify::active",
+            lambda r, _: self._on_setting_changed("status_bar_visible", r.get_active()),
+        )
+        misc_group.add(status_bar_row)
+
         text_blink_row = Adw.ComboRow(
             title=_("Blinking Text"),
         )

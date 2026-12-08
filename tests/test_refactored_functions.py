@@ -404,7 +404,7 @@ class TestThemeEngine:
         assert css == ""
 
     def test_get_root_vars_css_low_luminance(self):
-        """Test root vars CSS is empty for very low luminance."""
+        """Near-black schemes are themed too, so the window matches the terminal."""
         from ashyterm.utils.theme_engine import ThemeEngine
 
         params = {
@@ -415,7 +415,7 @@ class TestThemeEngine:
         }
 
         css = ThemeEngine._get_root_vars_css(params, "terminal")
-        assert css == ""
+        assert "--window-bg-color: #010101" in css
 
     def test_get_headerbar_css_with_transparency(self):
         """Test headerbar CSS generation with transparency."""
@@ -423,6 +423,7 @@ class TestThemeEngine:
 
         params = {
             "header_bg_color": "#1a1a1a",
+            "bg_color": "#101010",
             "user_transparency": 50,
         }
 
@@ -430,8 +431,8 @@ class TestThemeEngine:
         css = ThemeEngine._get_headerbar_css(params, "terminal")
 
         assert "background-color" in css
-        assert "color-mix" in css
-        assert "transparent" in css
+        # Blended over the scheme background so every panel shares one color
+        assert "color-mix(in srgb, #1a1a1a 50%, #101010)" in css
 
     def test_get_headerbar_css_without_transparency(self):
         """Test headerbar CSS generation without transparency."""

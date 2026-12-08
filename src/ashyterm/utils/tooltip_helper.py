@@ -1,8 +1,14 @@
-# tooltip_helper.py
-"""Custom tooltip widget (Popover + fade). Adwaita-themed, no extra deps."""
+# ashyterm/utils/tooltip_helper.py
+"""
+Tooltip helper for showing helpful explanations on UI elements.
+Provides a simple way to add custom tooltips with fade animation to any GTK widget.
+Replaces the default GTK tooltip system with a more visually appealing popover-based approach.
 
-import logging
-from typing import Optional
+On X11 with compositor, the popover-based approach can cause segfaults, so we
+fall back to native GTK tooltips on X11 backends.
+"""
+
+from typing import TYPE_CHECKING
 
 import gi
 
@@ -10,357 +16,684 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, GLib, Gtk
-from .logger import log_swallowed_exception
+from .platform import should_use_native_tooltips
 
-logger = logging.getLogger(__name__)
+if TYPE_CHECKING:
+    from ..settings.manager import SettingsManager
 
+
+def _is_x11_backend() -> bool:
+    """Check if we're running on X11 backend (not Wayland)."""
+    try:
+        display = Gdk.Display.get_default()
+        if display is None:
+            return False
+        # Check display type name - X11 displays have "X11" in the type name
+        display_type = type(display).__name__
+        return "X11" in display_type or "Gdk.X11Display" in str(type(display))
+    except Exception:
+        # If we can't determine, assume not X11 to preserve original behavior
+        return False
+
+
+def _must_use_native_tooltips() -> bool:
+    """
+    Choose native tooltips on backends/platforms with popover instability.
+    """
+    return _is_x11_backend() or should_use_native_tooltips()
+
+
+def set_accessible_label(widget: Gtk.Widget, text: str) -> None:
+    """Expose the tooltip as the accessible name of controls without visible text.
+
+    Icon-only buttons and switches are otherwise announced without a name by
+    screen readers. Labels and entries keep their own accessible text.
+    """
+    if isinstance(widget, (Gtk.Button, Gtk.MenuButton)) and widget.get_label():
+        return
+    if isinstance(widget, (Gtk.Button, Gtk.MenuButton, Gtk.Switch)):
+        widget.update_property([Gtk.AccessibleProperty.LABEL], [text])
+
+
+# Singleton instance
 _tooltip_helper_instance: "TooltipHelper | None" = None
+_app_instance = None
 
 
 def get_tooltip_helper() -> "TooltipHelper":
+    """
+    Get the global TooltipHelper instance.
+
+    Returns:
+        The singleton TooltipHelper instance.
+    """
     global _tooltip_helper_instance
     if _tooltip_helper_instance is None:
         _tooltip_helper_instance = TooltipHelper()
     return _tooltip_helper_instance
 
 
-class TooltipHelper:
-    """Custom tooltips via widget-anchored Gtk.Popover with fade animations."""
+def init_tooltip_helper(
+    settings_manager: "SettingsManager" = None, app=None
+) -> "TooltipHelper":
+    """
+    Initialize the global TooltipHelper with a settings manager.
 
-    def __init__(self):
-        self.active_popover: Optional[Gtk.Popover] = None
+    Should be called once during application startup with the settings manager.
+
+    Args:
+        settings_manager: The settings manager for checking tooltip preferences.
+        app: The Gtk.Application instance for looking up keyboard shortcuts.
+
+    Returns:
+        The initialized TooltipHelper instance.
+    """
+    global _tooltip_helper_instance, _app_instance
+    _app_instance = app
+    _tooltip_helper_instance = TooltipHelper(settings_manager, app)
+    return _tooltip_helper_instance
+
+
+class TooltipHelper:
+    """
+    Manages a single, reusable Gtk.Popover to display custom tooltips.
+
+    Uses a singleton popover to prevent state conflicts. The animation is handled
+    by CSS classes, and the fade-in is reliably triggered by hooking into the
+    popover's "map" signal. This avoids race conditions with the GTK renderer.
+
+    On X11 with compositor, uses native GTK tooltips to avoid segfaults.
+
+    Usage:
+        tooltip_helper = TooltipHelper(settings_manager)
+        tooltip_helper.add_tooltip(widget, "My tooltip text")
+    """
+
+    def __init__(self, settings_manager=None, app=None):
+        """
+        Initialize the tooltip helper.
+
+        Args:
+            settings_manager: Optional settings manager to check if tooltips are enabled.
+            app: Optional Gtk.Application for looking up keyboard shortcuts.
+        """
+        self.settings_manager = settings_manager
+        self.app = app
+
+        # Use native tooltips on unstable backends/platforms.
+        self._use_native_tooltips = _must_use_native_tooltips()
+
+        # State machine variables
         self.active_widget = None
         self.show_timer_id = None
-        self.hide_timer_id = None
-        self.closing_popover = None  # popover mid-fade; kept for cleanup
+        self._is_cleaning_up = False
+        self._suppressed = False  # When True, tooltips are temporarily suppressed
+
+        # Only create popover-based tooltip if not on X11
+        if not self._use_native_tooltips:
+            # The single, reusable popover
+            self.popover = Gtk.Popover()
+            self.popover.set_autohide(False)
+            # Modern tooltip design without arrow - cleaner UI (inspired by Linear, Figma)
+            self.popover.set_has_arrow(False)
+            self.popover.set_position(Gtk.PositionType.TOP)
+            # Generous vertical offset for visual breathing room
+            self.popover.set_offset(0, -12)
+
+            self.label = Gtk.Label(
+                wrap=True,
+                max_width_chars=45,
+                margin_start=16,
+                margin_end=16,
+                margin_top=10,
+                margin_bottom=10,
+                halign=Gtk.Align.CENTER,
+            )
+            # The background lives on our own body widget: global popover rules
+            # (theme/aurora) can leave ``contents`` transparent, which let the
+            # tab strip show through the tooltip text.
+            body = Gtk.Box()
+            body.add_css_class("zash-tooltip-body")
+            body.append(self.label)
+            self.popover.set_child(body)
+
+            # CSS for tooltip animation is now loaded globally from components.css
+            # Classes: .tooltip-popover, .tooltip-popover.visible
+            self.popover.add_css_class("tooltip-popover")
+
+            # Connect to the "map" signal to trigger the fade-in animation
+            self.popover.connect("map", self._on_popover_map)
+        else:
+            self.popover = None
+            self.label = None
+
+        # Separate provider for color styling (can be updated dynamically)
         self._color_css_provider = None
-        self._colors_initialized = False
-        self._tracked_windows: set = set()
-        self._widgets_with_tooltips: set = set()
 
-        # Connect to Adwaita style manager for automatic theme updates
-        try:
-            style_manager = Adw.StyleManager.get_default()
-            style_manager.connect("notify::dark", self._on_theme_changed)
-            style_manager.connect("notify::color-scheme", self._on_theme_changed)
-        except Exception as exc:
-            log_swallowed_exception(exc)
-
-    def _on_theme_changed(self, style_manager, _pspec):
-        """Auto-update colors when system theme changes."""
-        GLib.idle_add(self._apply_default_colors)
-
-    def _apply_default_colors(self):
-        """Apply CSS using GTK named colors for theme-aware tooltips."""
-        self._apply_css()
-        return GLib.SOURCE_REMOVE
-
-    def _ensure_colors_initialized(self):
-        """Ensure colors are set up before first tooltip display."""
-        if not self._colors_initialized:
-            self._apply_css()
-            self._colors_initialized = True
-
-    def _apply_css(self):
-        """Generate and apply CSS for tooltip styling using GTK named colors.
-
-        Uses GTK4 named colors (@popover_bg_color, @window_fg_color, etc.)
-        so colors adapt automatically to system theme — no hardcoded hex.
+    def update_colors(
+        self,
+        bg_color: str = None,
+        fg_color: str = None,
+        use_terminal_theme: bool = False,
+    ):
         """
-        css = """
-popover.custom-tooltip-static {
-    background: transparent;
-    box-shadow: none;
-    padding: 12px;
-    opacity: 0;
-    transition: opacity 200ms ease-in-out;
-}
-popover.custom-tooltip-static.visible {
-    opacity: 1;
-}
-popover.custom-tooltip-static > contents {
-    background-color: @popover_bg_color;
-    color: @window_fg_color;
-    padding: 6px 12px;
-    border-radius: 6px;
-    border: 1px solid @borders;
-}
-popover.custom-tooltip-static label {
-    color: @window_fg_color;
-}
-"""
+        Update tooltip colors to match the application theme.
+
+        On X11, this is a no-op since we use native GTK tooltips.
+
+        Args:
+            bg_color: Background color hex (e.g., "#1e1e1e")
+            fg_color: Foreground/text color hex (e.g., "#ffffff")
+            use_terminal_theme: If True and settings_manager is available,
+                               use terminal color scheme colors.
+        """
+        # Native tooltips (X11/other backends) are styled by CSS only: libadwaita's
+        # default is a translucent black that lets the widgets below show through.
+
+        if use_terminal_theme and self.settings_manager:
+            gtk_theme = self.settings_manager.get("gtk_theme", "")
+            if gtk_theme == "terminal":
+                scheme = self.settings_manager.get_color_scheme_data()
+                # Use headerbar_background for the actual tooltip color
+                bg_color = scheme.get(
+                    "headerbar_background", scheme.get("background", "#1e1e1e")
+                )
+                fg_color = scheme.get("foreground", "#ffffff")
+            else:
+                # For non-terminal themes, detect colors from GTK/Adwaita theme
+                try:
+                    style_manager = Adw.StyleManager.get_default()
+                    is_dark = style_manager.get_dark()
+                    if is_dark:
+                        # Dark theme colors (Adwaita dark)
+                        # Use darker base to compensate for _adjust_tooltip_background lightening
+                        bg_color = "#1a1a1a"
+                        fg_color = "#ffffff"
+                    else:
+                        # Light theme colors (Adwaita light)
+                        bg_color = "#fafafa"
+                        fg_color = "#2e2e2e"
+                except Exception:
+                    # Fallback to dark theme defaults
+                    bg_color = "#2a2a2a"
+                    fg_color = "#ffffff"
+
+        # Skip if no colors specified and not using terminal theme mode
+        if not bg_color and not fg_color:
+            return
+
+        tooltip_bg = self._adjust_tooltip_background(bg_color) if bg_color else None
+
+        # One look for both paths: the shell (native tooltip window or popover
+        # contents) is invisible and .zash-tooltip-body paints the tooltip in
+        # the theme's header color with a brand-tinted edge.
+        shell = (
+            "tooltip.background"
+            if self._use_native_tooltips
+            else "popover.tooltip-popover > contents"
+        )
+        css_parts = [
+            f"{shell} {{ background: none; border: none; box-shadow: none;"
+            " padding: 0; margin: 0; }",
+        ]
+        body = [
+            "border: 1px solid alpha(@zash_brand, 0.55);",
+            "border-radius: 10px;",
+            "background-image: none;",
+        ]
+        if bg_color:
+            # Theme header color, nudged slightly toward the text color so the
+            # tooltip separates from the bar behind it.
+            body.append(f"background-color: mix({bg_color}, {fg_color or tooltip_bg}, 0.08);")
+        if fg_color:
+            body.append(f"color: {fg_color};")
+        css_parts.append(f".zash-tooltip-body {{ {' '.join(body)} }}")
+        if fg_color:
+            css_parts.append(f".zash-tooltip-body label {{ color: {fg_color}; }}")
+
+        css = "\n".join(css_parts)
+
+        # Get display - required for CSS provider operations
         display = Gdk.Display.get_default()
         if not display:
             return
 
+        # Remove existing color provider if any
         if self._color_css_provider:
             try:
                 Gtk.StyleContext.remove_provider_for_display(
                     display, self._color_css_provider
                 )
-            except Exception as exc:
-                log_swallowed_exception(exc)
+            except Exception:
+                pass
+            self._color_css_provider = None
 
-        from ..utils.css_helpers import apply_inline_css
-
-        provider = apply_inline_css(
-            css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 100, display,
-        )
+        # Add new color provider with highest priority
+        provider = Gtk.CssProvider()
+        provider.load_from_data(css.encode("utf-8"))
         try:
+            # Use APPLICATION priority which is higher than USER
+            Gtk.StyleContext.add_provider_for_display(
+                display,
+                provider,
+                Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 100,
+            )
             self._color_css_provider = provider
         except Exception:
-            logger.exception("Failed to add CSS provider for tooltip colors")
+            pass
 
-    def add_tooltip(self, widget: Gtk.Widget, tooltip_text: str) -> None:
+    def _adjust_tooltip_background(self, bg_color: str) -> str:
+        """
+        Adjust the tooltip background color to be visually distinct from window.
+
+        For dark themes (luminance < 0.5), lighten the color moderately.
+        For light themes (luminance >= 0.5), darken the color moderately.
+
+        Args:
+            bg_color: The base background color hex (e.g., "#1e1e1e")
+
+        Returns:
+            Adjusted color hex string.
+        """
+        try:
+            hex_val = bg_color.lstrip("#")
+            r = int(hex_val[0:2], 16)
+            g = int(hex_val[2:4], 16)
+            b = int(hex_val[4:6], 16)
+
+            # Calculate luminance
+            luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255
+
+            if luminance < 0.5:
+                # Dark theme - lighten moderately for subtle but visible difference
+                # Reduced from 110 to 50 for more subtle appearance
+                adjustment = 50
+                r = min(255, r + adjustment)
+                g = min(255, g + adjustment)
+                b = min(255, b + adjustment)
+            else:
+                # Light theme - darken moderately
+                adjustment = 30
+                r = max(0, r - adjustment)
+                g = max(0, g - adjustment)
+                b = max(0, b - adjustment)
+
+            return f"#{r:02x}{g:02x}{b:02x}"
+        except (ValueError, IndexError):
+            return bg_color
+
+    def _on_popover_map(self, popover):
+        """
+        Triggered when the popover is mapped (shown).
+        Adds the 'visible' CSS class to initiate the fade-in animation.
+        """
+
+        def add_visible_class():
+            # Verify popover is still valid and mapped before adding CSS class
+            # This prevents segfaults on X11 when popover is destroyed
+            # between the timer being set and this callback executing
+            try:
+                if popover and popover.is_visible():
+                    popover.add_css_class("visible")
+            except Exception:
+                pass
+            return False
+
+        # A small delay ensures the CSS transition triggers correctly
+        GLib.timeout_add(10, add_visible_class)
+
+    def is_enabled(self) -> bool:
+        """Check if tooltips are enabled in settings."""
+        if self.settings_manager is None:
+            return True
+        return self.settings_manager.get("show_tooltips", True)
+
+    def _get_shortcut_label(self, action_name: str) -> str | None:
+        """
+        Get the human-readable label for a keyboard shortcut.
+
+        Args:
+            action_name: The action name (e.g., "toggle-search", "new-local-tab")
+
+        Returns:
+            The shortcut label (e.g., "Ctrl+Shift+F") or None if no shortcut.
+        """
+        if not self.app:
+            return None
+
+        # Import here to avoid circular dependency
+        from ..helpers import accelerator_to_label
+
+        # Try both win. and app. prefixes
+        for prefix in ("win", "app"):
+            full_action = f"{prefix}.{action_name}"
+            accels = self.app.get_accels_for_action(full_action)
+            if accels:
+                return accelerator_to_label(accels[0])
+        return None
+
+    def add_tooltip_with_shortcut(
+        self,
+        widget: Gtk.Widget,
+        tooltip_text: str,
+        action_name: str,
+    ) -> None:
+        """
+        Add a tooltip that includes the keyboard shortcut for an action.
+
+        The shortcut is dynamically looked up, so if the user changes it,
+        the tooltip will automatically reflect the new shortcut.
+
+        Args:
+            widget: The GTK widget to add the tooltip to.
+            tooltip_text: The base tooltip text.
+            action_name: The action name to look up shortcut for (e.g., "toggle-search").
+        """
         if not tooltip_text:
             return
-        widget._custom_tooltip_text = tooltip_text
-        widget.set_tooltip_text(None)
-        self._add_controller(widget)
 
-        # Track the widget for cleanup
-        self._widgets_with_tooltips.add(widget)
+        set_accessible_label(widget, tooltip_text)
 
-        # Monitor the widget's window for focus changes
-        self._setup_window_focus_tracking(widget)
-
-    def _setup_window_focus_tracking(self, widget: Gtk.Widget) -> None:
-        """Setup focus tracking on the widget's root window."""
-
-        def on_realize(w):
-            root = w.get_root()
-            if root and isinstance(root, Gtk.Window):
-                if root not in self._tracked_windows:
-                    self._tracked_windows.add(root)
-                    root.connect("notify::is-active", self._on_window_active_changed)
-                    # Also track window state changes (maximize/fullscreen)
-                    # to hide tooltips immediately when window state changes
-                    root.connect("notify::maximized", self._on_window_state_changed)
-                    root.connect("notify::fullscreened", self._on_window_state_changed)
-
-        if widget.get_realized():
-            on_realize(widget)
+        # Build tooltip text with shortcut
+        shortcut = self._get_shortcut_label(action_name)
+        if shortcut:
+            full_text = f"{tooltip_text} ({shortcut})"
         else:
-            widget.connect("realize", on_realize)
+            full_text = tooltip_text
 
-    def _on_window_state_changed(self, window, _pspec):
-        """Hide all tooltips immediately when window state changes (maximize/fullscreen).
-
-        This prevents the tooltip popover from interfering with input events
-        during window state transitions.
-        """
-        self._clear_timer()
-        self.hide(immediate=True)
-        self.active_widget = None
-
-        # Force popdown all popovers to ensure they don't capture events
-        for widget in list(self._widgets_with_tooltips):
-            try:
-                if hasattr(widget, "_custom_tooltip_popover"):
-                    popover, _ = widget._custom_tooltip_popover
-                    popover.popdown()
-            except Exception as exc:
-                log_swallowed_exception(exc)
-
-    def _on_window_active_changed(self, window, _pspec):
-        """Hide all tooltips when any tracked window loses focus."""
-        if not window.get_property("is-active"):
-            # Window lost focus - hide all tooltips immediately
-            self._clear_timer()
-            self.hide(immediate=True)
-            self.active_widget = None
-
-            # Also popdown any lingering popovers on widgets in this window
-            for widget in list(self._widgets_with_tooltips):
-                try:
-                    if hasattr(widget, "_custom_tooltip_popover"):
-                        popover, _ = widget._custom_tooltip_popover
-                        popover.popdown()
-                except Exception as exc:
-                    log_swallowed_exception(exc)
-
-    def _add_controller(self, widget):
-        if getattr(widget, "_has_custom_tooltip_controller", False):
+        # On X11, use native GTK tooltip to avoid segfaults
+        if self._use_native_tooltips:
+            self._set_native_tooltip(widget, full_text)
             return
 
-        # Motion controller for enter/leave
-        controller = Gtk.EventControllerMotion.new()
-        controller.connect("enter", self._on_enter, widget)
-        controller.connect("leave", self._on_leave)
-        widget.add_controller(controller)
+        # Store base text and action name for dynamic lookup
+        widget._custom_tooltip_base_text = tooltip_text
+        widget._custom_tooltip_action = action_name
+        widget._custom_tooltip_text = full_text
 
-        # Click controller - hide tooltip when widget is clicked
-        click_controller = Gtk.GestureClick.new()
-        click_controller.connect("pressed", self._on_click)
-        widget.add_controller(click_controller)
+        # Clear any existing default tooltip
+        widget.set_tooltip_text(None)
+        self._attach_motion_controller(widget, self._on_enter_with_shortcut)
 
-        widget._has_custom_tooltip_controller = True
+    def add_tooltip(self, widget: Gtk.Widget, tooltip_text: str) -> None:
+        """
+        Connects a widget to the tooltip management system with custom text.
 
-    def _on_click(self, gesture, n_press, x, y):
-        """Hide tooltip immediately when widget is clicked."""
-        self._clear_timer()
-        self.hide(immediate=True)
-        self.active_widget = None
+        This replaces the widget's default tooltip with a custom animated popover.
+        The widget's existing tooltip_text property will be cleared.
+        On X11 backends, uses native GTK tooltips to avoid segfaults.
+
+        Args:
+            widget: The GTK widget to add the tooltip to.
+            tooltip_text: The text to display in the tooltip.
+        """
+        if not tooltip_text:
+            return
+
+        set_accessible_label(widget, tooltip_text)
+
+        # On X11, use native GTK tooltip to avoid segfaults
+        if self._use_native_tooltips:
+            self._set_native_tooltip(widget, tooltip_text)
+            return
+
+        # Store tooltip text on the widget; drop any shortcut-based text so the
+        # shared enter handler shows the new text.
+        widget._custom_tooltip_text = tooltip_text
+        widget._custom_tooltip_action = None
+
+        # Clear any existing default tooltip
+        widget.set_tooltip_text(None)
+        self._attach_motion_controller(widget, self._on_enter)
+
+    def _set_native_tooltip(self, widget: Gtk.Widget, text: str) -> None:
+        """Native tooltip whose content is our own opaque, theme-colored widget."""
+        widget._zash_tooltip_text = text
+        # Keep the plain text too (fallback when the custom content is not used).
+        widget.set_tooltip_text(text)
+        if not getattr(widget, "_zash_tooltip_hooked", False):
+            widget._zash_tooltip_hooked = True
+            widget.connect("query-tooltip", self._on_query_tooltip)
+
+    def _on_query_tooltip(self, widget, _x, _y, _keyboard, tooltip) -> bool:
+        text = getattr(widget, "_zash_tooltip_text", None)
+        if not text or not self.is_enabled():
+            return False
+        label = Gtk.Label(
+            label=text,
+            wrap=True,
+            max_width_chars=45,
+            margin_start=12,
+            margin_end=12,
+            margin_top=7,
+            margin_bottom=7,
+        )
+        body = Gtk.Box()
+        body.add_css_class("zash-tooltip-body")
+        body.append(label)
+        tooltip.set_custom(body)
+        return True
+
+    def _attach_motion_controller(self, widget: Gtk.Widget, on_enter) -> None:
+        """Attach the hover controller once per widget (text updates reuse it)."""
+        if getattr(widget, "_custom_tooltip_controller", None) is not None:
+            return
+        motion_controller = Gtk.EventControllerMotion.new()
+        motion_controller.connect("enter", on_enter, widget)
+        motion_controller.connect("leave", self._on_leave)
+        widget.add_controller(motion_controller)
+        widget._custom_tooltip_controller = motion_controller
 
     def _clear_timer(self):
+        """Clear any pending show timer."""
         if self.show_timer_id:
             GLib.source_remove(self.show_timer_id)
             self.show_timer_id = None
-        if self.hide_timer_id:
-            GLib.source_remove(self.hide_timer_id)
-            self.hide_timer_id = None
-
-        # If we had a closing popover pending from a hide timer we just cancelled,
-        # we must force it to close immediately to prevent it from getting stuck
-        if self.closing_popover:
-            try:
-                self.closing_popover.popdown()
-                self.closing_popover.remove_css_class("visible")
-            except Exception as exc:
-                log_swallowed_exception(exc)
-            self.closing_popover = None
 
     def _on_enter(self, controller, x, y, widget):
-        # If we are entering a new widget while another is still active (even if fading),
-        # force close the previous one immediately
-        if self.active_widget and self.active_widget != widget:
-            self.hide(immediate=True)
+        """Handle mouse entering a widget with a tooltip."""
+        if self._is_cleaning_up:
+            return
+
+        if not self.is_enabled():
+            return
+
+        # If suppressed, ignore this enter event
+        if self._suppressed:
+            return
+
+        if self.active_widget == widget:
+            return
 
         self._clear_timer()
+        self._hide_tooltip()
+
         self.active_widget = widget
-        self.show_timer_id = GLib.timeout_add(150, self._show_tooltip_impl)
+        # Show tooltip after 350ms delay
+        self.show_timer_id = GLib.timeout_add(350, self._show_tooltip)
+
+    def _on_enter_with_shortcut(self, controller, x, y, widget):
+        """Handle mouse entering a widget with a dynamic shortcut tooltip."""
+        if self._is_cleaning_up:
+            return
+
+        if not self.is_enabled():
+            return
+
+        # If suppressed, ignore this enter event
+        if self._suppressed:
+            return
+
+        if self.active_widget == widget:
+            return
+
+        # Update tooltip text with current shortcut before showing
+        base_text = getattr(widget, "_custom_tooltip_base_text", "")
+        action_name = getattr(widget, "_custom_tooltip_action", None)
+
+        if base_text and action_name:
+            shortcut = self._get_shortcut_label(action_name)
+            if shortcut:
+                widget._custom_tooltip_text = f"{base_text} ({shortcut})"
+            else:
+                widget._custom_tooltip_text = base_text
+
+        self._clear_timer()
+        self._hide_tooltip()
+
+        self.active_widget = widget
+        # Show tooltip after 350ms delay
+        self.show_timer_id = GLib.timeout_add(350, self._show_tooltip)
 
     def _on_leave(self, controller):
-        # Only hide if we are leaving the currently active widget
-        # This prevents stale leave events from hiding a NEW tooltip we just entered
-        widget = controller.get_widget()
-        if self.active_widget == widget:
-            self._clear_timer()
-            if self.active_widget:
-                self.hide()
-                self.active_widget = None
+        """Handle mouse leaving a widget with a tooltip."""
+        if self._is_cleaning_up:
+            return
 
-    def _get_widget_popover(self, widget: Gtk.Widget) -> tuple[Gtk.Popover, Gtk.Label]:
-        """Get or create a tooltip popover attached directly to the widget."""
-        if not hasattr(widget, "_custom_tooltip_popover"):
-            popover = Gtk.Popover()
-            popover.set_has_arrow(False)
-            popover.set_position(Gtk.PositionType.TOP)
-            popover.set_can_target(False)
-            popover.set_focusable(False)
-            popover.set_autohide(False)
-            popover.add_css_class("custom-tooltip-static")
+        self._clear_timer()
 
-            label = Gtk.Label(wrap=True, max_width_chars=45)
-            label.set_halign(Gtk.Align.CENTER)
-            popover.set_child(label)
+        # Clear suppression when mouse leaves
+        self._suppressed = False
 
-            popover.set_parent(widget)
+        if self.active_widget:
+            self._hide_tooltip(animate=True)
+            self.active_widget = None
 
-            widget._custom_tooltip_popover = (popover, label)
-        return widget._custom_tooltip_popover
+    def _show_tooltip(self) -> bool:
+        """Show the tooltip popover for the active widget."""
+        if self._is_cleaning_up:
+            return GLib.SOURCE_REMOVE
 
-    def _show_tooltip_impl(self) -> bool:
+        # On X11 with native tooltips, popover is None - nothing to do
+        if self.popover is None:
+            self.show_timer_id = None
+            return GLib.SOURCE_REMOVE
+
+        # Don't show if suppressed
+        if self._suppressed:
+            self.show_timer_id = None
+            return GLib.SOURCE_REMOVE
+
         if not self.active_widget:
             return GLib.SOURCE_REMOVE
 
-        # Ensure CSS is applied before showing
-        self._ensure_colors_initialized()
-
+        # Verify the widget is still valid before accessing it
+        # This prevents segfaults on X11 when widget is destroyed
+        # between the timer being set and this callback executing
         try:
-            text = getattr(self.active_widget, "_custom_tooltip_text", None)
-            if not text:
-                return GLib.SOURCE_REMOVE
-
-            # Check if the widget is actually visible and mapped
-            mapped = self.active_widget.get_mapped()
-            if not mapped:
+            if not self.active_widget.get_realized():
+                self.active_widget = None
                 self.show_timer_id = None
                 return GLib.SOURCE_REMOVE
-
-            # Check if the widget's window is the active/focused window
-            # Don't show tooltip if another window (like a dialog) is on top
-            root = self.active_widget.get_root()
-            if root and isinstance(root, Gtk.Window):
-                active = root.is_active()
-                if not active:
-                    # Window is not active, don't show tooltip
-                    self.show_timer_id = None
-                    return GLib.SOURCE_REMOVE
-
-            popover, label = self._get_widget_popover(self.active_widget)
-            label.set_text(text)
-
-            # Point to the entire widget (0,0 to width,height)
-            alloc = self.active_widget.get_allocation()
-            rect = Gdk.Rectangle()
-            rect.x = 0
-            rect.y = 0
-            rect.width = alloc.width
-            rect.height = alloc.height
-
-            popover.set_pointing_to(rect)
-            popover.popup()
-            popover.set_visible(True)
-            popover.add_css_class("visible")
-
-            self.active_popover = popover
-
+            # Additional check: ensure widget has a valid root window
+            if self.active_widget.get_root() is None:
+                self.active_widget = None
+                self.show_timer_id = None
+                return GLib.SOURCE_REMOVE
         except Exception:
-            logger.error("Error showing tooltip", exc_info=True)
+            # Widget may have been destroyed
+            self.active_widget = None
+            self.show_timer_id = None
+            return GLib.SOURCE_REMOVE
+
+        tooltip_text = getattr(self.active_widget, "_custom_tooltip_text", None)
+        if not tooltip_text:
+            return GLib.SOURCE_REMOVE
+
+        # Configure and show the popover
+        self.label.set_text(tooltip_text)
+
+        # Ensure popover is unparented before setting new parent
+        if self.popover.get_parent():
+            try:
+                self.popover.unparent()
+            except Exception:
+                pass
+
+        try:
+            self.popover.set_parent(self.active_widget)
+            self.popover.popup()
+        except Exception:
+            # Popover operation failed - cleanup and return
+            self.active_widget = None
+            self.show_timer_id = None
+            return GLib.SOURCE_REMOVE
 
         self.show_timer_id = None
         return GLib.SOURCE_REMOVE
 
-    def hide(self, immediate: bool = False) -> None:
-        """Hide the current tooltip. If immediate=True, skip animation."""
-        if self.active_popover:
-            popover_to_hide = self.active_popover
-            self.active_popover = None
+    def _hide_tooltip(self, animate: bool = False):
+        """
+        Hide the tooltip popover.
 
-            # Track this popover as closing
-            self.closing_popover = popover_to_hide
+        Args:
+            animate: If True, wait for fade-out animation before cleanup.
+        """
+        if self._is_cleaning_up:
+            return
 
+        # On X11 with native tooltips, popover is None - nothing to do
+        if self.popover is None:
+            return
+
+        # Safe check for popover visibility - wrap in try/except
+        # to handle case where popover may have been destroyed
+        try:
+            is_visible = self.popover.is_visible()
+        except Exception:
+            is_visible = False
+
+        if not is_visible:
+            # Still ensure unparenting even if not visible
             try:
-                popover_to_hide.remove_css_class("visible")
-            except Exception as exc:
-                log_swallowed_exception(exc)
+                if self.popover.get_parent():
+                    self.popover.unparent()
+            except Exception:
+                pass
+            return
 
-            if immediate:
-                # Hide immediately (no animation wait)
-                try:
-                    popover_to_hide.popdown()
-                except Exception as exc:
-                    log_swallowed_exception(exc)
-            else:
-                # Wait for animation then popdown
-                def do_popdown():
-                    try:
-                        popover_to_hide.popdown()
-                    except Exception as exc:
-                        log_swallowed_exception(exc)
-                    self.hide_timer_id = None
-                    self.closing_popover = None
-                    return GLib.SOURCE_REMOVE
+        def do_cleanup():
+            if self._is_cleaning_up:
+                return GLib.SOURCE_REMOVE
+            if self.popover is None:
+                return GLib.SOURCE_REMOVE
+            try:
+                self.popover.popdown()
+            except Exception:
+                pass
+            try:
+                if self.popover.get_parent():
+                    self.popover.unparent()
+            except Exception:
+                pass
+            return GLib.SOURCE_REMOVE
 
-                if self.hide_timer_id:
-                    GLib.source_remove(self.hide_timer_id)
-                self.hide_timer_id = GLib.timeout_add(300, do_popdown)
+        # Trigger fade-out animation by removing .visible class
+        try:
+            self.popover.remove_css_class("visible")
+        except Exception:
+            pass
+
+        if animate:
+            # Wait for animation to finish before cleaning up
+            GLib.timeout_add(200, do_cleanup)
+        else:
+            do_cleanup()
 
     def hide_all(self) -> None:
-        """Hide all tooltips from all tracked widgets immediately.
+        """Hide the visible tooltip (dialogs call this before opening)."""
+        self.hide()
 
-        Useful to call when opening dialogs or switching focus.
+    def hide(self):
+        """
+        Force hide any visible tooltip immediately.
+        Also suppresses the tooltip from reappearing until mouse leaves.
         """
         self._clear_timer()
-        self.hide(immediate=True)
-        self.active_widget = None
+        self._suppressed = True
 
-        # Popdown all tooltip popovers
-        for widget in list(self._widgets_with_tooltips):
-            try:
-                if hasattr(widget, "_custom_tooltip_popover"):
-                    popover, _ = widget._custom_tooltip_popover
-                    popover.popdown()
-            except Exception as exc:
-                log_swallowed_exception(exc)
+        # Only try to hide popover if it exists (not on X11)
+        if self.popover is not None:
+            self._hide_tooltip(animate=False)
+
+        self.active_widget = None

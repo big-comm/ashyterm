@@ -35,14 +35,15 @@ if TYPE_CHECKING:
 # left (KDE/Plasma default). The class ``flipped-icon`` is defined in
 # the shared stylesheet and mirrors the glyph horizontally.
 _FLIPPABLE_ATTR_NAMES: tuple[str, ...] = (
+    "rail_toggle_button",
     "toggle_sidebar_button",
     "file_manager_button",
     "command_manager_button",
     "search_button",
+    "broadcast_button",
     "ai_assistant_button",
     "cleanup_button",
     "menu_button",
-    "new_tab_button",
 )
 
 
@@ -72,6 +73,12 @@ def _create_buttons(builder: "WindowUIBuilder") -> None:
     # (>= 1.6) renders header-bar buttons flat by default, but older stacks
     # (e.g. libadwaita 1.5 in AppImage builds) draw a raised background
     # ("squares" around the icons) when the class is missing.
+    # Hides/restores the activity rail; the rail controller wires its behavior.
+    builder.rail_toggle_button = Gtk.ToggleButton()
+    builder.rail_toggle_button.set_child(icon_image("sidebar-rail-symbolic"))
+    builder.rail_toggle_button.add_css_class("flat")
+    builder.rail_toggle_button.set_focus_on_click(False)
+
     builder.toggle_sidebar_button = Gtk.ToggleButton()
     builder.toggle_sidebar_button.set_child(icon_image("user-bookmarks-symbolic"))
     builder.toggle_sidebar_button.add_css_class("sidebar-toggle-button")
@@ -96,13 +103,14 @@ def _create_buttons(builder: "WindowUIBuilder") -> None:
     builder.search_button.add_css_class("flat")
     a11y_label(builder.search_button, _("Search in Terminal"))
 
-    # Broadcast button stays hidden from the header bar (the Command
-    # Manager also broadcasts), but it still backs win.toggle-broadcast:
-    # BroadcastManager binds it to the broadcast bar's search mode.
+    # Broadcast: type once, send to every pane (also win.toggle-broadcast).
+    # BroadcastManager binds this button to the broadcast bar's search mode.
     builder.broadcast_button = Gtk.ToggleButton()
-    builder.broadcast_button.set_child(icon_image("utilities-terminal-symbolic"))
+    builder.broadcast_button.set_child(
+        icon_image("broadcast-symbolic", use_bundled=True)
+    )
     builder.broadcast_button.add_css_class("flat")
-    builder.broadcast_button.set_visible(False)
+    a11y_label(builder.broadcast_button, _("Broadcast Command"))
 
     # AI assistant button: system icon + runtime visibility toggle.
     builder.ai_assistant_button = Gtk.Button()
@@ -141,6 +149,7 @@ def _create_buttons(builder: "WindowUIBuilder") -> None:
     builder.new_tab_button = icon_button("tab-new-symbolic")
     builder.new_tab_button.connect("clicked", builder.window._on_new_tab_clicked)
     builder.new_tab_button.add_css_class("flat")
+    builder.new_tab_button.add_css_class("ashy-new-tab")
     a11y_label(builder.new_tab_button, _("New Tab"))
 
 
@@ -248,6 +257,7 @@ def _attach_tooltips(builder: "WindowUIBuilder") -> None:
     helper.add_tooltip(builder.file_manager_button, _("File Manager"))
     helper.add_tooltip(builder.command_manager_button, _("Command Manager"))
     helper.add_tooltip(builder.search_button, _("Search in Terminal"))
+    helper.add_tooltip(builder.broadcast_button, _("Broadcast Command"))
     helper.add_tooltip(builder.ai_assistant_button, _("Ask AI Assistant"))
     helper.add_tooltip(builder.cleanup_button, _("Manage Temporary Files"))
     helper.add_tooltip(builder.menu_button, _("Main Menu"))
@@ -273,24 +283,26 @@ def _pack_buttons(
             getattr(builder, name).add_css_class("flipped-icon")
 
         # Left-controls layout: reversed button ordering.
+        header_bar.pack_end(builder.rail_toggle_button)
         header_bar.pack_end(builder.toggle_sidebar_button)
         header_bar.pack_end(builder.file_manager_button)
         header_bar.pack_end(builder.command_manager_button)
         header_bar.pack_end(builder.ai_assistant_button)
+        header_bar.pack_end(builder.broadcast_button)
         header_bar.pack_end(builder.search_button)
         header_bar.pack_end(builder.cleanup_button)
         header_bar.pack_start(builder.menu_button)
-        header_bar.pack_start(builder.new_tab_button)
         return
 
+    header_bar.pack_start(builder.rail_toggle_button)
     header_bar.pack_start(builder.toggle_sidebar_button)
     header_bar.pack_start(builder.file_manager_button)
     header_bar.pack_start(builder.command_manager_button)
     header_bar.pack_start(builder.ai_assistant_button)
+    header_bar.pack_start(builder.broadcast_button)
     header_bar.pack_start(builder.search_button)
     header_bar.pack_start(builder.cleanup_button)
     header_bar.pack_end(builder.menu_button)
-    header_bar.pack_end(builder.new_tab_button)
 
 
 def build_header_bar(builder: "WindowUIBuilder") -> Adw.HeaderBar:
@@ -319,8 +331,8 @@ def build_header_bar(builder: "WindowUIBuilder") -> Adw.HeaderBar:
         header_bar, builder, flipped=_window_controls_on_left(button_layout)
     )
 
-    # Tab-bar scrolled container + single-tab title widget live in a
-    # stack so the header can swap between them without re-adding.
+    # The tab strip lives below the header (see window_ui._create_content_area);
+    # the header shows the application title and subtitle.
     builder.scrolled_tab_bar = Gtk.ScrolledWindow(
         name="scrolled_tab_bar",
         propagate_natural_height=True,
@@ -330,7 +342,11 @@ def build_header_bar(builder: "WindowUIBuilder") -> Adw.HeaderBar:
     builder.scrolled_tab_bar.set_policy(
         Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER
     )
-    builder.scrolled_tab_bar.set_child(builder.tab_manager.get_tab_bar())
+    # "+" sits right after the last tab and scrolls with them
+    tab_row = Gtk.Box(spacing=4, halign=Gtk.Align.START)
+    tab_row.append(builder.tab_manager.get_tab_bar())
+    tab_row.append(builder.new_tab_button)
+    builder.scrolled_tab_bar.set_child(tab_row)
 
     scroll_controller = Gtk.EventControllerScroll.new(
         Gtk.EventControllerScrollFlags.BOTH_AXES
@@ -338,16 +354,19 @@ def build_header_bar(builder: "WindowUIBuilder") -> Adw.HeaderBar:
     scroll_controller.connect("scroll", builder.window._on_tab_bar_scroll)
     builder.scrolled_tab_bar.add_controller(scroll_controller)
 
-    builder.single_tab_title_widget = Adw.WindowTitle(title=_("Ashy Terminal"))
+    # Strip + open-tabs dropdown, shown below the header bar
+    builder.tab_strip = Gtk.Box(spacing=2, css_classes=["ashy-tabstrip"])
+    builder.tab_strip.append(builder.scrolled_tab_bar)
+    builder.tab_strip.append(builder.tab_list_button)
 
-    # Tab strip + open-tabs dropdown. Lives inside the "tabs-view" stack
-    # page, so the dropdown only appears when there is more than one tab.
-    tabs_view_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
-    tabs_view_box.append(builder.scrolled_tab_bar)
-    tabs_view_box.append(builder.tab_list_button)
+    subtitle = _("Terminal • SSH • SFTP • Linux")
+    builder.single_tab_title_widget = Adw.WindowTitle(
+        title=_("Ashy Terminal"), subtitle=subtitle
+    )
+    tabs_title_widget = Adw.WindowTitle(title=_("Ashy Terminal"), subtitle=subtitle)
 
     builder.title_stack = Gtk.Stack()
-    builder.title_stack.add_named(tabs_view_box, "tabs-view")
+    builder.title_stack.add_named(tabs_title_widget, "tabs-view")
     builder.title_stack.add_named(builder.single_tab_title_widget, "title-view")
     header_bar.set_title_widget(builder.title_stack)
 

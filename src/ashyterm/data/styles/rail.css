@@ -1,0 +1,123 @@
+/* Activity rail (left icon column) */
+
+
+.ashy-rail {
+    min-width: 68px;
+    padding: 10px 6px;
+    border-right: 1px solid alpha(currentColor, 0.08);
+    background: mix(@window_bg_color, @ashy_accent, 0.06);
+}
+
+.ashy-rail-item {
+    min-height: 0;
+    min-width: 0;
+    padding: 8px 2px;
+    border-radius: 12px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: alpha(currentColor, 0.72);
+    transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.ashy-rail-item:hover {
+    background: alpha(currentColor, 0.07);
+    color: inherit;
+}
+
+.ashy-rail-item:checked {
+    background: alpha(@ashy_accent, 0.20);
+    border-color: alpha(@ashy_accent, 0.55);
+    color: inherit;
+}
+
+.ashy-rail-label {
+    font-size: 0.72em;
+    font-weight: 500;
+}
+
+
+/* Status bar */
+@define-color ashy_success #2ec27e;
+@define-color ashy_idle #8a8f98;
+
+.ashy-statusbar {
+    padding: 5px 14px;
+    font-size: 0.85em;
+    border-top: 1px solid alpha(currentColor, 0.08);
+    background: alpha(@ashy_accent, 0.04);
+}
+
+.ashy-status-item { opacity: 0.85; }
+
+.ashy-status-dot {
+    min-width: 8px;
+    min-height: 8px;
+    border-radius: 999px;
+    background: @ashy_idle;
+}
+
+.ashy-status-dot.connected { background: @ashy_success; }
+.ashy-status-dot.local { background: @ashy_accent; }
+.ashy-status-dot.disconnected { background: @destructive_color; }
+
+
+/* Tab strip (below the header bar) */
+.ashy-tabstrip {
+    padding: 8px 8px 0 8px;
+}
+
+.ashy-tabstrip .scrolled-tab-bar {
+    background: transparent;
+}
+
+.ashy-tabstrip .ashy-new-tab {
+    min-width: 30px;
+    min-height: 30px;
+    padding: 0;
+    border-radius: 10px;
+    border: 1px solid alpha(currentColor, 0.10);
+    background: alpha(currentColor, 0.04);
+}
+
+/* Sessions panel pin */
+.sidebar-pin-button:checked {
+    background-color: alpha(@ashy_accent, 0.35);
+}
+
+/* Session cards (sessions panel rows) */
+.session-tree-label { font-size: 0.86em; }
+
+.session-card { padding: 4px 6px 4px 8px; }
+
+.session-card-icon {
+    min-width: 26px;
+    min-height: 26px;
+    border-radius: 8px;
+    background: alpha(@ashy_accent, 0.16);
+    color: @ashy_accent;
+}
+
+.session-status-dot {
+    min-width: 8px;
+    min-height: 8px;
+    border-radius: 999px;
+    background: @ashy_idle;
+}
+
+.session-status-dot.connected {
+    background: @ashy_success;
+    box-shadow: 0 0 6px alpha(@ashy_success, 0.7);
+}
+
+.session-card-kebab {
+    min-width: 26px;
+    min-height: 26px;
+    padding: 0;
+    border-radius: 8px;
+    opacity: 0;
+}
+
+.sidebar-session-tree row:hover .session-card-kebab,
+.sidebar-session-tree row:selected .session-card-kebab {
+    opacity: 0.8;
+}

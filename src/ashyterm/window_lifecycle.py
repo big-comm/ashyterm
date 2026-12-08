@@ -11,8 +11,10 @@ gi.require_version("Vte", "3.91")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 from .ptyd.shell import kept_sessions
+from .data.connection_history import ConnectionHistory
 from .sessions.models import LayoutItem, SessionFolder, SessionItem
 from .terminal.manager import TerminalManager
+from .ui.status_controller import StatusController
 from .utils.translation_utils import _
 
 
@@ -30,6 +32,8 @@ class WindowLifecycleMixin:
             weakref.WeakKeyDictionary()
         )
         self.command_manager_dialog = None
+        self.connection_history = ConnectionHistory()
+        self.status_controller = None
 
         self.current_search_terminal = None
         self.search_current_occurrence = 0
@@ -100,6 +104,7 @@ class WindowLifecycleMixin:
             on_tab_count_changed=self._update_tab_layout,
         )
         self.terminal_manager.set_tab_manager(self.tab_manager)
+        self.tab_manager.on_session_opened = self._on_session_opened
 
         self.ui_builder = WindowUIBuilder(self)
         self.ui_builder.build_ui()
@@ -111,13 +116,16 @@ class WindowLifecycleMixin:
         self.state_manager = WindowStateManager(self)
         self.action_handler = WindowActions(self)
         self.sidebar_manager = SidebarManager(self, self.ui_builder)
+        self.status_controller = StatusController(
+            self, self.ui_builder.status_bar, self.ui_builder.monitor_panel
+        )
+        self.ui_builder.rail_controller.sync()
 
     def _assign_ui_components(self):
         """Assigns widgets created by the UI builder to the window instance."""
         self.header_bar = self.ui_builder.header_bar
         self.flap = self.ui_builder.flap
         self.sidebar_box = self.ui_builder.sidebar_box
-        self.sidebar_popover = self.ui_builder.sidebar_popover
         self.toggle_sidebar_button = self.ui_builder.toggle_sidebar_button
         self.file_manager_button = self.ui_builder.file_manager_button
         self.cleanup_button = self.ui_builder.cleanup_button
@@ -408,6 +416,9 @@ class WindowLifecycleMixin:
             self._handle_ai_assistant_setting_change(new_value)
         elif key == "gtk_theme":
             self._handle_gtk_theme_change(new_value)
+        elif key == "status_bar_visible":
+            if self.status_controller is not None:
+                self.status_controller.set_status_bar_visible(bool(new_value))
         elif key == "auto_hide_sidebar":
             self.sidebar_manager.handle_auto_hide_change(new_value)
         elif key == "tab_alignment":
@@ -532,6 +543,27 @@ class WindowLifecycleMixin:
 
         self.search_manager.hide_if_terminal_changed()
         self.terminal_manager._update_title(terminal)
+        if self.status_controller is not None:
+            self.status_controller.refresh()
+
+    def _on_session_opened(self, session: SessionItem, kind: str) -> None:
+        """Record a connection in the history panel."""
+        try:
+            self.connection_history.record(session.name, session.host or "", kind)
+        except Exception as exc:
+            self.logger.debug(f"Could not record connection history: {exc}")
+
+    def _on_history_session_activated(self, _panel, session_name: str) -> None:
+        """Re-open a session picked from the history panel."""
+        session = next(
+            (item for item in self.session_store if item.name == session_name), None
+        )
+        if session is None:
+            self.toast_overlay.add_toast(
+                Adw.Toast(title=_("This session no longer exists."))
+            )
+            return
+        self._on_session_activated(session)
 
     def _on_session_activated(self, session: SessionItem) -> None:
         from .utils.security import validate_session_data
@@ -656,6 +688,9 @@ class WindowLifecycleMixin:
             return
         self._cleanup_performed = True
         self.logger.info("Performing window cleanup")
+
+        if self.status_controller is not None:
+            self.status_controller.shutdown()
 
         if hasattr(self, "ai_assistant") and self.ai_assistant:
             self.ai_assistant.shutdown()

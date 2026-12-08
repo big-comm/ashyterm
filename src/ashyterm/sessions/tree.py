@@ -8,7 +8,7 @@ from typing import Any
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("Gdk", "4.0")
-from gi.repository import Gdk, Gio, GLib, GObject, Gtk
+from gi.repository import Gdk, Gio, GLib, GObject, Gtk, Pango
 
 from ..core.signals import AppSignals
 from ..utils.accessibility import set_label as a11y_label
@@ -244,10 +244,25 @@ class SessionTreeView:
         spacer.set_name("indent-spacer")  # find it again in _on_factory_bind
         box.append(spacer)
 
-        icon = Gtk.Image()
-        label = Gtk.Label(xalign=0.0, hexpand=True)
+        icon = Gtk.Image(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
+        label = Gtk.Label(
+            xalign=0.0,
+            hexpand=True,
+            ellipsize=Pango.EllipsizeMode.END,
+            css_classes=["session-tree-label"],
+        )
+        dot = Gtk.Box(css_classes=["session-status-dot"], valign=Gtk.Align.CENTER)
+        kebab = Gtk.Button(
+            icon_name="view-more-symbolic",
+            css_classes=["flat", "session-card-kebab"],
+            valign=Gtk.Align.CENTER,
+            focus_on_click=False,
+        )
+        kebab.connect("clicked", self._on_kebab_clicked, list_item)
         box.append(icon)
         box.append(label)
+        box.append(dot)
+        box.append(kebab)
         list_item.set_child(box)
 
         right_click = Gtk.GestureClick.new()
@@ -276,10 +291,11 @@ class SessionTreeView:
         spacer = box.get_first_child()
         icon = spacer.get_next_sibling()
         label = icon.get_next_sibling()
+        dot = label.get_next_sibling()
 
         tree_list_row = list_item.get_item()
         item = tree_list_row.get_item()
-        label.set_label(item.name)
+        self._bind_card(item, box, icon, label, dot)
 
         # Accessible label for screen readers
         if isinstance(item, SessionItem):
@@ -303,6 +319,69 @@ class SessionTreeView:
         spacer.set_size_request(indent_width, -1)
 
         self._bind_item_icon(item, icon, tree_list_row, list_item)
+
+    def _bind_card(self, item, box, icon, label, dot) -> None:
+        """Session rows are cards: icon chip, name + user@host, connected dot."""
+        is_session = isinstance(item, SessionItem)
+        # Rows are recycled: reset the card chrome before styling this item
+        for widget, css in ((box, "session-card"), (icon, "session-card-icon")):
+            if is_session:
+                widget.add_css_class(css)
+            else:
+                widget.remove_css_class(css)
+        icon.set_pixel_size(14)
+        # lines=N makes GTK use the full text width as minimum, overflowing the
+        # sidebar; the markup already limits session cards to two lines.
+        label.set_lines(-1)
+        label.set_yalign(0.5)
+        label.set_markup(self._row_markup(item))
+        dot.set_visible(is_session)
+        dot.remove_css_class("connected")
+        if is_session and item.name in self._open_session_names():
+            dot.add_css_class("connected")
+
+    @staticmethod
+    def _row_markup(item) -> str:
+        """Row text: the name; session cards add a dim second line."""
+        name = GLib.markup_escape_text(item.name or "")
+        if not isinstance(item, SessionItem):
+            return name
+        if item.is_ssh() and item.host:
+            subtitle = item.get_connection_string()
+        elif item.is_local():
+            subtitle = _("Local terminal")
+        else:
+            subtitle = ""
+        if not subtitle:
+            return f"<b>{name}</b>"
+        return (
+            f"<b>{name}</b>\n<span size='small' alpha='60%'>"
+            f"{GLib.markup_escape_text(subtitle)}</span>"
+        )
+
+    def _open_session_names(self) -> set:
+        """Names of saved sessions that currently have an open tab."""
+        tab_manager = getattr(self.parent_window, "tab_manager", None)
+        if tab_manager is None:
+            return set()
+        return {
+            tab.session_item.name
+            for tab in tab_manager.tabs
+            if isinstance(getattr(tab, "session_item", None), SessionItem)
+        }
+
+    def refresh_if_connections_changed(self) -> None:
+        """Repaint the connected dots when the set of open sessions changed."""
+        names = self._open_session_names()
+        if names != getattr(self, "_connected_names", set()):
+            self._connected_names = names
+            self.refresh_tree()
+
+    def _on_kebab_clicked(self, button: Gtk.Button, list_item: Gtk.ListItem) -> None:
+        """The row's "⋮" button opens the same menu as a right click."""
+        row_box = list_item.get_child()
+        ok, x, y = button.translate_coordinates(row_box, 0, button.get_height())
+        self._on_item_right_click(None, 1, x if ok else 0, y if ok else 0, list_item)
 
     def _bind_item_icon(
         self, item, icon: Gtk.Image, tree_list_row, list_item: Gtk.ListItem
@@ -669,21 +748,9 @@ class SessionTreeView:
             GLib.timeout_add(50, self._transfer_focus_to_active_terminal)
 
     def _delayed_auto_hide(self) -> bool:
-        parent = self.parent_window
-        is_popup = (
-            self.settings_manager.get("auto_hide_sidebar", False)
-            and hasattr(parent, "sidebar_popover")
-            and parent.sidebar_popover.get_visible()
-        )
-        if is_popup:
-            parent.sidebar_popover.popdown()
-            parent.toggle_sidebar_button.set_active(False)
-            return GLib.SOURCE_REMOVE
-
-        parent.flap.set_show_sidebar(False)
-        parent.settings_manager.set_sidebar_visible(False)
-        parent.toggle_sidebar_button.set_active(False)
-        self._transfer_focus_to_active_terminal()
+        manager = getattr(self.parent_window, "sidebar_manager", None)
+        if manager is not None:
+            manager.close_if_unpinned()
         return GLib.SOURCE_REMOVE
 
     def _transfer_focus_to_active_terminal(self) -> bool:
@@ -856,7 +923,8 @@ class SessionTreeView:
             self._show_popover_context_menu(item, list_item, x, y)
 
         # Stop event propagation to prevent the empty area handler from being triggered
-        gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+        if gesture is not None:
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
 
     def _show_inline_context_menu(
         self, item: Union[SessionItem, SessionFolder, LayoutItem]

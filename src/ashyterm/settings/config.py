@@ -208,6 +208,7 @@ class DefaultSettings:
         "behavior": [
             "sidebar_visible",
             "auto_hide_sidebar",
+            "status_bar_visible",
             "sidebar_width",
             "file_manager_height",
             "scroll_on_output",
@@ -310,6 +311,7 @@ class DefaultSettings:
             # Behavior
             "sidebar_visible": False,
             "auto_hide_sidebar": True,
+            "status_bar_visible": True,
             "sidebar_width": 300,  # Default sidebar width in pixels
             "file_manager_height": 250,  # Default file manager height in pixels
             "scroll_on_output": True,  # Enables smart scrolling

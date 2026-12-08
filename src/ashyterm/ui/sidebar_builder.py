@@ -19,10 +19,11 @@ from typing import TYPE_CHECKING
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gtk
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gtk
 
 from ..utils.accessibility import set_label as a11y_label
-from ..utils.icons import icon_button
+from ..utils.icons import icon_button, icon_image
 from ..utils.translation_utils import _
 
 if TYPE_CHECKING:
@@ -37,8 +38,10 @@ def _build_action_toolbar(builder: "WindowUIBuilder") -> Gtk.Box:
     """
     toolbar = Gtk.Box(
         orientation=Gtk.Orientation.HORIZONTAL,
-        spacing=4,
-        halign=Gtk.Align.CENTER,
+        spacing=2,
+        halign=Gtk.Align.FILL,
+        margin_start=6,
+        margin_end=6,
         margin_top=6,
         margin_bottom=6,
         css_classes=["sidebar-toolbar"],
@@ -71,6 +74,18 @@ def _build_action_toolbar(builder: "WindowUIBuilder") -> Gtk.Box:
         setattr(builder, attr, button)
         toolbar.append(button)
 
+    # Pinned: docked beside the terminal. Unpinned: overlays it, closes after use.
+    toolbar.append(Gtk.Box(hexpand=True))
+    builder.pin_sidebar_button = Gtk.ToggleButton()
+    builder.pin_sidebar_button.set_child(icon_image("pin-symbolic"))
+    builder.pin_sidebar_button.add_css_class("sidebar-pin-button")
+    builder.pin_sidebar_button.add_css_class("flat")
+    a11y_label(builder.pin_sidebar_button, _("Pin the sessions panel"))
+    builder.tooltip_helper.add_tooltip(
+        builder.pin_sidebar_button, _("Pin the sessions panel")
+    )
+    toolbar.append(builder.pin_sidebar_button)
+
     return toolbar
 
 
@@ -79,13 +94,7 @@ def _build_normal_view(builder: "WindowUIBuilder") -> Gtk.Box:
     normal_view = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
     normal_view.append(_build_action_toolbar(builder))
 
-    # Session tree fills the remaining vertical space.
-    scrolled = Gtk.ScrolledWindow(vexpand=True)
-    scrolled.set_child(builder.session_tree.get_widget())
-    scrolled.add_css_class("sidebar-session-tree")
-    normal_view.append(scrolled)
-
-    # Search entry docked at the bottom.
+    # Search sits above the list so filtering is the first thing reached.
     search_container = Gtk.Box(
         orientation=Gtk.Orientation.VERTICAL, css_classes=["sidebar-search"]
     )
@@ -95,9 +104,49 @@ def _build_normal_view(builder: "WindowUIBuilder") -> Gtk.Box:
     a11y_label(builder.sidebar_search_entry, _("Search sessions"))
     builder.sidebar_search_entry.set_margin_start(6)
     builder.sidebar_search_entry.set_margin_end(6)
-    builder.sidebar_search_entry.set_margin_bottom(12)
     search_container.append(builder.sidebar_search_entry)
     normal_view.append(search_container)
+
+    # Session tree fills the remaining vertical space.
+    scrolled = Gtk.ScrolledWindow(vexpand=True)
+    scrolled.set_child(builder.session_tree.get_widget())
+    scrolled.add_css_class("sidebar-session-tree")
+
+    builder.sidebar_list_stack = Gtk.Stack(vexpand=True)
+    builder.sidebar_list_stack.add_named(scrolled, "tree")
+    builder.sidebar_list_stack.add_named(
+        Adw.StatusPage(
+            icon_name="network-server-symbolic",
+            title=_("No Saved Sessions"),
+            description=_(
+                "Save SSH hosts, keys and jump hosts to connect with one click."
+            ),
+            css_classes=["compact"],
+        ),
+        "empty",
+    )
+    builder.sidebar_list_stack.add_named(
+        Adw.StatusPage(
+            icon_name="edit-find-symbolic",
+            title=_("No Matching Sessions"),
+            css_classes=["compact"],
+        ),
+        "no-results",
+    )
+    normal_view.append(builder.sidebar_list_stack)
+
+    def update_placeholder(*_args) -> None:
+        if builder.session_tree.filter_model.get_n_items() > 0:
+            page = "tree"
+        elif builder.sidebar_search_entry.get_text().strip():
+            page = "no-results"
+        else:
+            page = "empty"
+        builder.sidebar_list_stack.set_visible_child_name(page)
+
+    builder.session_tree.filter_model.connect("items-changed", update_placeholder)
+    builder.sidebar_search_entry.connect("search-changed", update_placeholder)
+    update_placeholder()
 
     return normal_view
 
@@ -132,7 +181,28 @@ def build_sidebar(builder: "WindowUIBuilder") -> Gtk.Widget:
         builder.inline_context_menu_box, "context-menu"
     )
 
-    sidebar_box.append(builder.sidebar_main_stack)
+    # Pages selected from the activity rail: sessions (the stack above),
+    # connection history and the server monitor.
+    from .widgets.history_panel import HistoryPanel
+    from .widgets.monitor_panel import MonitorPanel
+
+    builder.history_panel = HistoryPanel(builder.window.connection_history)
+    builder.history_panel.connect(
+        "session-activated", builder.window._on_history_session_activated
+    )
+    builder.monitor_panel = MonitorPanel()
+    builder.sidebar_pages = Gtk.Stack(vexpand=True)
+    builder.sidebar_pages.add_named(builder.sidebar_main_stack, "sessions")
+    builder.sidebar_pages.add_named(builder.history_panel, "history")
+    builder.sidebar_pages.add_named(builder.monitor_panel, "monitor")
+    # Entries are recorded while another page is shown: refresh on show.
+    builder.sidebar_pages.connect(
+        "notify::visible-child-name",
+        lambda stack, _p: builder.history_panel.refresh()
+        if stack.get_visible_child_name() == "history"
+        else None,
+    )
+    sidebar_box.append(builder.sidebar_pages)
 
     # Legacy alias: the rest of the window still refers to
     # ``sidebar_content_stack``.

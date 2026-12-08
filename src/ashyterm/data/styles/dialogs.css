@@ -47,7 +47,7 @@
 }
 
 .command-manager-dialog .command-input-frame:focus-within {
-    border-color: alpha(@accent_bg_color, 0.4);
+    border-color: alpha(@ashy_accent, 0.4);
 }
 
 /* Execute button - prominent accent styling */
@@ -55,7 +55,7 @@
     padding: 9px 20px;
     border-radius: 8px;
     font-weight: 600;
-    background: @accent_bg_color;
+    background: @ashy_accent;
     color: @accent_fg_color;
     border: none;
 }
