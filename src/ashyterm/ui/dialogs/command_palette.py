@@ -27,9 +27,7 @@ class CommandPalette(Adw.Dialog):
     """Searchable launcher (Ctrl+Shift+P); Enter runs the selected entry, Esc closes."""
 
     def __init__(self, window):
-        super().__init__(
-            title="", content_width=700, content_height=530
-        )
+        super().__init__(title="", content_width=700, content_height=530)
         self.window = window
         self._entries = build_entries(window)
         self._visible: List[PaletteEntry] = []
