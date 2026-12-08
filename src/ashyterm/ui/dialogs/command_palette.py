@@ -37,13 +37,18 @@ class CommandPalette(Adw.Dialog):
             placeholder_text=_("Search sessions, commands and actions"),
             hexpand=True,
         )
-        self.search_entry.connect("search-changed", lambda *_a: self._refresh())
-        self.search_entry.connect("activate", lambda *_a: self._activate_selected())
+        # Handlers reach the palette through a GObject weak reference: a strong
+        # capture forms a cycle through the signal that Python never collects.
+        palette = self.weak_ref()
+        self.search_entry.connect("search-changed", lambda *_a: palette()._refresh())
+        self.search_entry.connect(
+            "activate", lambda *_a: palette()._activate_selected()
+        )
 
         self.list_box = Gtk.ListBox(selection_mode=Gtk.SelectionMode.BROWSE)
         self.list_box.add_css_class("navigation-sidebar")
         self.list_box.set_header_func(self._header_func)
-        self.list_box.connect("row-activated", lambda _l, row: self._run(row))
+        self.list_box.connect("row-activated", lambda _l, row: palette()._run(row))
 
         empty = Adw.StatusPage(
             icon_name="edit-find-symbolic", title=_("No Results"), vexpand=True
@@ -73,13 +78,13 @@ class CommandPalette(Adw.Dialog):
         # Close on click outside the content area.
         click = Gtk.GestureClick.new()
         click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        click.connect("pressed", self._on_overlay_pressed)
+        click.connect("pressed", lambda *args: palette()._on_overlay_pressed(*args))
         self.add_controller(click)
 
         # CAPTURE phase so Esc is handled before the SearchEntry absorbs it.
         key_ctrl = Gtk.EventControllerKey.new()
         key_ctrl.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        key_ctrl.connect("key-pressed", self._on_key_pressed)
+        key_ctrl.connect("key-pressed", lambda *args: palette()._on_key_pressed(*args))
         self.add_controller(key_ctrl)
 
         self.set_focus(self.search_entry)

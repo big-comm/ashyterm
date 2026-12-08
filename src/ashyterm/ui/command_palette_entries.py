@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Callable, List
+from typing import TYPE_CHECKING, Callable, List, Optional, Tuple
 
 import gi
 
@@ -133,14 +133,39 @@ def _preferences_entries(window: "CommTerminalWindow") -> List[PaletteEntry]:
     return entries
 
 
+# (row title, page title, page name) of every preference row, read once.
+_preference_rows: Optional[List[Tuple[str, str, str]]] = None
+
+
 def _individual_preference_entries(window, open_page) -> List[PaletteEntry]:
-    """One entry per preference row, found by walking a throwaway dialog.
+    """One entry per preference row.
 
     Searching "blur" or "scrollback" then jumps to the page that holds it.
     """
+    global _preference_rows
+    if _preference_rows is None:
+        _preference_rows = _index_preference_rows(window)
+    return [
+        PaletteEntry(
+            kind="setting",
+            title=title,
+            subtitle=_("Preferences") + " › " + page_title,
+            icon_name="preferences-system-symbolic",
+            activate=lambda n=page_name: open_page(n),
+        )
+        for title, page_title, page_name in _preference_rows
+    ]
+
+
+def _index_preference_rows(window) -> List[Tuple[str, str, str]]:
+    """Walk a throwaway PreferencesDialog for its rows.
+
+    The dialog is never freed (its signal handlers hold it), so this runs once
+    per process rather than on every palette opening.
+    """
     from .dialogs import PreferencesDialog
 
-    found: List[PaletteEntry] = []
+    found: List[Tuple[str, str, str]] = []
     try:
         dialog = PreferencesDialog(window, window.settings_manager)
 
@@ -150,15 +175,7 @@ def _individual_preference_entries(window, open_page) -> List[PaletteEntry]:
             elif isinstance(widget, Adw.PreferencesRow) and page is not None:
                 title = widget.get_title()
                 if title:
-                    found.append(
-                        PaletteEntry(
-                            kind="setting",
-                            title=title,
-                            subtitle=_("Preferences") + " › " + page.get_title(),
-                            icon_name="preferences-system-symbolic",
-                            activate=lambda n=page.get_name(): open_page(n),
-                        )
-                    )
+                    found.append((title, page.get_title(), page.get_name()))
             child = widget.get_first_child()
             while child is not None:
                 walk(child, page)
