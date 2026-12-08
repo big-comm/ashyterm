@@ -28,16 +28,19 @@ ACTION_PREFIX = ">"
 
 @dataclass
 class PaletteEntry:
-    kind: str  # "session" | "layout" | "command" | "action" | "setting"
+    kind: str  # "tab" | "session" | "layout" | "command" | "action" | "setting"
     title: str
     subtitle: str
     icon_name: str
     activate: Callable[[], None]
     accel: str = ""
+    color: str = ""  # CSS color of the tab, shown as a dot
+    tag: str = ""  # tab group name, shown as a chip in tag_color
+    tag_color: str = ""
 
     @property
     def haystack(self) -> str:
-        return f"{self.title} {self.subtitle}".casefold()
+        return f"{self.title} {self.subtitle} {self.tag}".casefold()
 
 
 # Window/app actions exposed in the palette: (action_name, label, category, prefix)
@@ -192,6 +195,30 @@ def _index_preference_rows(window) -> List[Tuple[str, str, str]]:
     return found
 
 
+def _tab_entries(window: "CommTerminalWindow") -> List[PaletteEntry]:
+    """The window's open tabs; activating one switches to it."""
+    tab_manager = window.tab_manager
+    entries = []
+    for tab in tab_manager.tabs:
+        session = tab.session_item
+        group = tab_manager.group_manager.get_group_for_tab(tab_manager.get_tab_id(tab))
+        entries.append(
+            PaletteEntry(
+                kind="tab",
+                title=tab.label_widget.get_text(),
+                subtitle="" if tab._is_local else session.get_connection_string(),
+                icon_name="utilities-terminal-symbolic"
+                if tab._is_local
+                else "network-server-symbolic",
+                activate=lambda t=tab: tab_manager.set_active_tab(t),
+                color=session.tab_color or "",
+                tag=group.name if group else "",
+                tag_color=group.color if group else "",
+            )
+        )
+    return entries
+
+
 def _session_entries(window: "CommTerminalWindow") -> List[PaletteEntry]:
     entries = []
     for index in range(window.session_store.get_n_items()):
@@ -257,7 +284,7 @@ def _saved_command_entries(window: "CommTerminalWindow") -> List[PaletteEntry]:
 
 
 def build_entries(window: "CommTerminalWindow") -> List[PaletteEntry]:
-    entries = _session_entries(window) + _layout_entries(window)
+    entries = _tab_entries(window) + _session_entries(window) + _layout_entries(window)
     try:
         entries.extend(_saved_command_entries(window))
     except Exception as exc:
@@ -270,7 +297,14 @@ def build_entries(window: "CommTerminalWindow") -> List[PaletteEntry]:
     return entries
 
 
-_KIND_ORDER = {"session": 0, "layout": 1, "command": 2, "action": 3, "setting": 4}
+_KIND_ORDER = {
+    "tab": 0,
+    "session": 1,
+    "layout": 2,
+    "command": 3,
+    "action": 4,
+    "setting": 5,
+}
 
 
 def filter_entries(entries: List[PaletteEntry], query: str) -> List[PaletteEntry]:
@@ -278,7 +312,7 @@ def filter_entries(entries: List[PaletteEntry], query: str) -> List[PaletteEntry
     query = query.strip()
     kinds = None
     if query.startswith(SESSION_PREFIX):
-        kinds, query = {"session", "layout"}, query[1:]
+        kinds, query = {"tab", "session", "layout"}, query[1:]
     elif query.startswith(ACTION_PREFIX):
         kinds, query = {"action", "setting"}, query[1:]
     terms = query.casefold().split()

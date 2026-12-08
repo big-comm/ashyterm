@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from typing import List
+from typing import Dict, List
 
 import gi
 
@@ -15,12 +15,25 @@ from ...utils.translation_utils import _
 from ..command_palette_entries import PaletteEntry, build_entries, filter_entries
 
 _KIND_TITLES = {
+    "tab": lambda: _("Tabs"),
     "session": lambda: _("Sessions"),
     "layout": lambda: _("Layouts"),
     "command": lambda: _("Saved Commands"),
     "action": lambda: _("Actions"),
     "setting": lambda: _("Settings"),
 }
+
+
+_dot_providers: Dict[str, Gtk.CssProvider] = {}
+
+
+def _dot_provider(color: str) -> Gtk.CssProvider:
+    provider = _dot_providers.get(color)
+    if provider is None:
+        provider = Gtk.CssProvider()
+        provider.load_from_string(f".palette-tab-dot {{ background-color: {color}; }}")
+        _dot_providers[color] = provider
+    return provider
 
 
 class CommandPalette(Adw.Dialog):
@@ -34,7 +47,7 @@ class CommandPalette(Adw.Dialog):
         self.add_css_class("command-palette")
 
         self.search_entry = Gtk.SearchEntry(
-            placeholder_text=_("Search sessions, commands and actions"),
+            placeholder_text=_("Search tabs, sessions, commands and actions"),
             hexpand=True,
         )
         # Handlers reach the palette through a GObject weak reference: a strong
@@ -60,7 +73,9 @@ class CommandPalette(Adw.Dialog):
         self._stack.add_named(empty, "empty")
 
         hint = Gtk.Label(
-            label=_("@ sessions only · > actions only · Enter to run · Esc to close"),
+            label=_(
+                "@ tabs and sessions only · > actions only · Enter to run · Esc to close"
+            ),
             css_classes=["dim-label", "caption"],
             margin_top=6,
             margin_bottom=8,
@@ -100,10 +115,21 @@ class CommandPalette(Adw.Dialog):
         if first is not None:
             self.list_box.select_row(first)
 
-    @staticmethod
-    def _make_row(entry: PaletteEntry) -> Gtk.ListBoxRow:
+    def _make_row(self, entry: PaletteEntry) -> Gtk.ListBoxRow:
         box = Gtk.Box(spacing=12, margin_top=6, margin_bottom=6)
-        box.append(Gtk.Image(icon_name=entry.icon_name))
+        icon = Gtk.Overlay(child=Gtk.Image(icon_name=entry.icon_name))
+        if entry.color:
+            # The tab's own color, as a dot on the icon's corner.
+            dot = Gtk.Box(
+                css_classes=["palette-tab-dot"],
+                halign=Gtk.Align.END,
+                valign=Gtk.Align.END,
+            )
+            dot.get_style_context().add_provider(
+                _dot_provider(entry.color), Gtk.STYLE_PROVIDER_PRIORITY_USER
+            )
+            icon.add_overlay(dot)
+        box.append(icon)
         texts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
         texts.append(
             Gtk.Label(label=entry.title, xalign=0.0, ellipsize=Pango.EllipsizeMode.END)
@@ -118,11 +144,29 @@ class CommandPalette(Adw.Dialog):
                 )
             )
         box.append(texts)
+        if entry.tag_color:
+            box.append(self._make_group_chip(entry))
         if entry.accel:
             box.append(Gtk.Label(label=entry.accel, css_classes=["dim-label"]))
         row = Gtk.ListBoxRow(child=box)
         row.entry = entry
         return row
+
+    def _make_group_chip(self, entry: PaletteEntry) -> Gtk.Label:
+        """The tab group's chip, styled like the one in the tab bar."""
+        chip = Gtk.Label(
+            label=entry.tag,
+            valign=Gtk.Align.CENTER,
+            css_classes=["tab-group-chip", "palette-chip"],
+        )
+        if not entry.tag:
+            chip.add_css_class("unnamed")
+        controller = self.window.tab_manager.group_controller
+        chip.get_style_context().add_provider(
+            controller.get_chip_provider(entry.tag_color),
+            Gtk.STYLE_PROVIDER_PRIORITY_USER,
+        )
+        return chip
 
     @staticmethod
     def _header_func(row: Gtk.ListBoxRow, before) -> None:

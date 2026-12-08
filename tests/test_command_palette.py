@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import unittest
+from types import SimpleNamespace
 
+from ashyterm.terminal.tab_groups import TabGroupManager
 from ashyterm.ui import command_palette_entries
 from ashyterm.ui.command_palette_entries import PaletteEntry, filter_entries
 
@@ -63,6 +65,48 @@ def test_preference_rows_indexed_once(monkeypatch) -> None:
     assert [e.title for e in entries] == ["Scrollback Lines"]
     entries[0].activate()
     assert opened == ["terminal"]
+
+
+def _tab(title: str, connection: str = "", color: str | None = None):
+    session = SimpleNamespace(tab_color=color, get_connection_string=lambda: connection)
+    label = SimpleNamespace(get_text=lambda: title)
+    return SimpleNamespace(
+        label_widget=label, session_item=session, _is_local=not connection
+    )
+
+
+def _window_with_tabs(tabs: list, groups: TabGroupManager, activated: list):
+    tab_manager = SimpleNamespace(
+        tabs=tabs,
+        group_manager=groups,
+        get_tab_id=lambda tab: str(id(tab)),
+        set_active_tab=activated.append,
+    )
+    return SimpleNamespace(tab_manager=tab_manager)
+
+
+def test_open_tabs_listed_and_activated() -> None:
+    local = _tab("~/projects")
+    remote = _tab("prod-api", "deploy@api.prod.example", "rgba(255,0,0,1.00)")
+    groups = TabGroupManager()
+    groups.create_group("Servers", "#62a0ea", [str(id(remote))])
+    activated: list = []
+
+    entries = command_palette_entries._tab_entries(
+        _window_with_tabs([local, remote], groups, activated)
+    )
+    found = filter_entries(entries + ENTRIES, "@ servers")
+
+    assert [(e.kind, e.title) for e in found] == [("tab", "prod-api")]
+    assert (found[0].color, found[0].tag, found[0].tag_color) == (
+        "rgba(255,0,0,1.00)",
+        "Servers",
+        "#62a0ea",
+    )
+    assert (entries[0].subtitle, entries[0].color, entries[0].tag) == ("", "", "")
+    assert filter_entries(entries + ENTRIES, "prod")[0] is found[0]
+    found[0].activate()
+    assert activated == [remote]
 
 
 if __name__ == "__main__":
