@@ -1,4 +1,5 @@
 # ashyterm/settings/manager.py
+import copy
 import json
 import threading
 import time
@@ -90,7 +91,7 @@ class SettingsManager:
                     self.save_settings()
         except Exception as e:
             self.logger.error(f"Settings initialization failed: {e}")
-            self._settings = self._defaults.copy()
+            self._settings = copy.deepcopy(self._defaults)
             self.custom_schemes = {}
             self._dirty = True
 
@@ -169,7 +170,7 @@ class SettingsManager:
     def _load_settings_safe(self) -> Dict[str, Any]:
         if not self.settings_file.exists():
             self.logger.info("Settings file not found, using defaults")
-            return self._defaults.copy()
+            return copy.deepcopy(self._defaults)
         try:
             validate_file_path(str(self.settings_file))
             with open(self.settings_file, "r", encoding="utf-8") as f:
@@ -183,14 +184,14 @@ class SettingsManager:
             return self._validate_settings_structure(settings)
         except json.JSONDecodeError as e:
             self.logger.error(f"Settings file is corrupted: {e}")
-            return self._defaults.copy()
+            return copy.deepcopy(self._defaults)
         except ValueError as e:
             self.logger.error(f"Settings file has invalid structure: {e}")
-            return self._defaults.copy()
+            return copy.deepcopy(self._defaults)
         except Exception as e:
             self.logger.error(f"Failed to load settings: {e}")
             log_error_with_context(e, "settings loading", self._LOG_AREA)
-            return self._defaults.copy()
+            return copy.deepcopy(self._defaults)
 
     def _verify_settings_integrity(self, settings: Dict[str, Any]):
         try:
@@ -266,7 +267,7 @@ class SettingsManager:
     def _restore_default(self, key: str) -> bool:
         """Restore a setting to its default value if available."""
         if key in self._defaults:
-            self._settings[key] = self._defaults[key]
+            self._settings[key] = copy.deepcopy(self._defaults[key])
             return True
         return False
 
@@ -275,7 +276,7 @@ class SettingsManager:
             updated = False
             for key, default_value in self._defaults.items():
                 if key not in self._settings:
-                    self._settings[key] = default_value
+                    self._settings[key] = copy.deepcopy(default_value)
                     updated = True
                 elif isinstance(default_value, dict) and isinstance(
                     self._settings[key], dict
@@ -284,6 +285,15 @@ class SettingsManager:
                         if sub_key not in self._settings[key]:
                             self._settings[key][sub_key] = sub_default
                             updated = True
+            # A shortcut kept for a removed action can hold an accelerator a
+            # newer default uses, and a duplicate makes every save fail.
+            shortcuts = self._settings.get("shortcuts")
+            if isinstance(shortcuts, dict):
+                for action_name in (
+                    shortcuts.keys() - self._defaults["shortcuts"].keys()
+                ):
+                    del shortcuts[action_name]
+                    updated = True
             if updated:
                 self._dirty = True
         except Exception as e:
@@ -832,12 +842,16 @@ class SettingsManager:
         with self._lock:
             try:
                 if keys is None:
-                    self._settings = self._defaults.copy()
+                    self._settings = copy.deepcopy(self._defaults)
                     self.logger.info("All settings reset to defaults")
                 else:
                     for key in keys:
                         if key in self._defaults:
-                            self.set(key, self._defaults[key], save_immediately=False)
+                            self.set(
+                                key,
+                                copy.deepcopy(self._defaults[key]),
+                                save_immediately=False,
+                            )
                     self.logger.info(f"Reset {len(keys)} settings to defaults")
                 self._dirty = True
                 self.save_settings()
