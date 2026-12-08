@@ -1,6 +1,17 @@
-/* History side panel */
-.ashy-history-panel { padding: 12px; }
-.ashy-history-title { font-weight: 700; font-size: 1.05em; }
+/* Monitor series colors; fixed defaults that follow the accent where sensible */
+@define-color ashy_metric_cpu @accent_bg_color;
+@define-color ashy_metric_mem #a56de2;
+@define-color ashy_metric_net #2ec27e;
+@define-color ashy_metric_tx #5b9bff;
+@define-color ashy_metric_lat #33c7de;
+@define-color ashy_metric_gpu #e66100;
+@define-color ashy_metric_disk #2ec27e;
+@define-color ashy_metric_warn #e5a50a;
+@define-color ashy_metric_crit #e01b24;
+
+/* History and monitor side panels */
+.ashy-history-panel, .ashy-monitor-panel { padding: 12px; }
+.ashy-history-title, .ashy-monitor-title { font-weight: 700; font-size: 1.05em; }
 .ashy-history-list { background: transparent; }
 .ashy-history-row {
   border-radius: 10px;
@@ -14,3 +25,45 @@
 .ashy-history-sub, .ashy-history-time { opacity: 0.6; font-size: 0.85em; }
 .ashy-history-remove { min-width: 24px; min-height: 24px; padding: 0; opacity: 0.5; }
 .ashy-history-remove:hover { opacity: 1; }
+
+.ashy-monitor-card {
+  border-radius: 12px;
+  padding: 12px;
+  border: 1px solid alpha(currentColor, 0.08);
+  background: alpha(currentColor, 0.04);
+}
+.ashy-monitor-host { font-weight: 700; }
+.ashy-monitor-dim { opacity: 0.6; font-size: 0.85em; }
+.ashy-monitor-card-title { font-weight: 700; font-size: 1.05em; }
+.ashy-monitor-chip { font-size: 0.85em; font-variant-numeric: tabular-nums; }
+.ashy-monitor-chip image { opacity: 0.85; }
+.ashy-monitor-bar trough { min-height: 8px; border-radius: 4px; }
+.ashy-monitor-bar block { min-height: 8px; border-radius: 4px; }
+.ashy-monitor-spark { min-height: 36px; }
+.ashy-monitor-compact .ashy-monitor-card { padding: 8px 10px; }
+.ashy-monitor-compact .ashy-monitor-card-title { font-size: 0.95em; }
+.ashy-monitor-compact .ashy-monitor-chip { font-size: 0.8em; }
+
+/* Per-metric accent: chart/bar color and chip icon (theme-driven named colors) */
+.ashy-monitor-cpu .ashy-monitor-spark,
+.ashy-monitor-cpu .ashy-monitor-chip image { color: @ashy_metric_cpu; }
+.ashy-monitor-mem .ashy-monitor-spark,
+.ashy-monitor-mem .ashy-monitor-chip image { color: @ashy_metric_mem; }
+.ashy-monitor-lat .ashy-monitor-spark,
+.ashy-monitor-lat .ashy-monitor-chip image { color: @ashy_metric_lat; }
+.ashy-monitor-disk .ashy-monitor-chip image { color: @ashy_metric_disk; }
+.ashy-monitor-disk .ashy-monitor-bar block.filled { background: @ashy_metric_disk; }
+.ashy-monitor-net .ashy-monitor-spark,
+.ashy-monitor-net .ashy-monitor-chip image { color: @ashy_metric_net; }
+.ashy-monitor-gpu .ashy-monitor-spark,
+.ashy-monitor-gpu .ashy-monitor-chip image { color: @ashy_metric_gpu; }
+.ashy-monitor-cores .ashy-monitor-bar block.filled { background: @ashy_metric_cpu; }
+.ashy-monitor-current { font-weight: 700; }
+
+/* Warning / critical override the accent */
+.ashy-monitor-warn .ashy-monitor-spark,
+.ashy-monitor-warn .ashy-monitor-chip image { color: @ashy_metric_warn; }
+.ashy-monitor-warn .ashy-monitor-bar block.filled { background: @ashy_metric_warn; }
+.ashy-monitor-crit .ashy-monitor-spark,
+.ashy-monitor-crit .ashy-monitor-chip image { color: @ashy_metric_crit; }
+.ashy-monitor-crit .ashy-monitor-bar block.filled { background: @ashy_metric_crit; }

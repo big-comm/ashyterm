@@ -15,7 +15,7 @@ from .widgets.activity_rail import ActivityRail
 if TYPE_CHECKING:
     from .window_ui import WindowUIBuilder
 
-_PAGE_KEYS = ("sessions", "history")
+_PAGE_KEYS = ("sessions", "history", "monitor")
 
 
 class ActivityRailController:
@@ -76,6 +76,14 @@ class ActivityRailController:
             _("Connection History"),
             lambda active: self._on_page_toggled("history", active),
         )
+        rail.add_item(
+            "monitor",
+            "utilities-system-monitor-symbolic",
+            _("Monitor"),
+            _("Server Monitor"),
+            lambda active: self._on_page_toggled("monitor", active),
+            use_bundled=False,
+        )
         rail.add_spacer()
         rail.add_item(
             "ai",
@@ -133,6 +141,10 @@ class ActivityRailController:
             builder.toggle_sidebar_button.set_active(False)
         self._sync()
 
+    def show_page(self, page: str) -> None:
+        """Open a sidebar page (used by the status bar's metric items)."""
+        self._on_page_toggled(page, True)
+
     def _on_ai_toggled(self, active: bool) -> None:
         if self._syncing:
             return
@@ -153,6 +165,12 @@ class ActivityRailController:
             self.rail.set_active("ai", builder.is_ai_panel_visible())
         finally:
             self._syncing = False
+        controller = getattr(builder.window, "status_controller", None)
+        if controller is not None:
+            controller.set_monitor_active(
+                self._sidebar_shown()
+                and builder.sidebar_pages.get_visible_child_name() == "monitor"
+            )
 
     def sync(self) -> None:
         self._sync()

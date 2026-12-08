@@ -1,10 +1,9 @@
 """Tests for sidebar_builder."""
 
-from types import SimpleNamespace
-from unittest.mock import MagicMock
-
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import gi
 
@@ -42,6 +41,7 @@ def _stub_builder() -> SimpleNamespace:
         sidebar_pages=None,
         pin_sidebar_button=None,
         history_panel=None,
+        monitor_panel=None,
     )
 
 

@@ -1,5 +1,5 @@
 /* GTK4/libadwaita stylesheet for the activity rail, header, sessions panel,
-   and tab strip. Loaded after window.css/components.css
+   tab strip and status bar. Loaded after window.css/components.css
    so these rules override them. Not web CSS: the .gtkcss extension keeps
    web-CSS linters away from GTK-only syntax (@define-color, headerbar,
    currentColor, mix()). */
@@ -106,8 +106,30 @@ headerbar.main-header-bar .subtitle {
 }
 
 
+/* Status bar */
 @define-color ashy_success #2ec27e;
 @define-color ashy_idle #8a8f98;
+
+.ashy-statusbar {
+    padding: 5px 14px;
+    font-size: 0.85em;
+    border-top: 1px solid alpha(currentColor, 0.08);
+    background: alpha(@ashy_accent, 0.04);
+}
+
+.ashy-status-item { opacity: 0.85; }
+
+.ashy-status-dot {
+    min-width: 8px;
+    min-height: 8px;
+    border-radius: 999px;
+    background: @ashy_idle;
+}
+
+.ashy-status-dot.connected { background: @ashy_success; }
+.ashy-status-dot.local { background: @ashy_accent; }
+.ashy-status-dot.disconnected { background: @destructive_color; }
+
 
 /* Tab strip (below the header bar) */
 .ashy-tabstrip {

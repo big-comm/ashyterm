@@ -99,6 +99,8 @@ class WindowTabsMixin:
             return
 
         self.search_manager.hide_if_terminal_changed()
+        if self.status_controller is not None:
+            self.status_controller.refresh()
 
         # Pause highlighting on inactive tabs — cheap win for big dumps.
         active_page = self.tab_manager.pages.get(self.tab_manager.active_tab)

@@ -222,3 +222,19 @@ def ensure_directory_exists(directory: Union[str, Path], mode: int = 0o755) -> b
         logger = get_logger("ashyterm.platform.directory")
         logger.error(f"Failed to ensure directory exists: {directory}: {e}")
         raise ConfigError(f"Failed to create directory: {directory}")
+
+
+def _read_os_release() -> Dict[str, str]:
+    """Read /etc/os-release as a key/value mapping (empty when unavailable)."""
+    data: Dict[str, str] = {}
+    try:
+        for raw_line in Path("/etc/os-release").read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            data[key] = value.strip().strip('"').strip("'")
+    except OSError:
+        return {}
+    return data
+

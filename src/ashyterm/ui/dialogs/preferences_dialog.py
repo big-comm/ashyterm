@@ -19,6 +19,9 @@ from ...utils.sound import (
 from .base_dialog import create_mapped_combo_row
 
 
+_NOTIFY_ACTIVE = "notify::active"
+
+
 class PreferencesDialog(Adw.PreferencesWindow):
     """Enhanced preferences dialog with comprehensive settings management."""
 
@@ -92,7 +95,7 @@ class PreferencesDialog(Adw.PreferencesWindow):
         row = Adw.SwitchRow(title=title, subtitle=subtitle)
         row.set_active(self.settings_manager.get(setting_key, default_value))
         row.connect(
-            "notify::active",
+            _NOTIFY_ACTIVE,
             lambda r, _: self._on_setting_changed(setting_key, r.get_active()),
         )
         return row
@@ -184,10 +187,21 @@ class PreferencesDialog(Adw.PreferencesWindow):
             self.settings_manager.get("auto_hide_sidebar", False)
         )
         auto_hide_sidebar_row.connect(
-            "notify::active",
+            _NOTIFY_ACTIVE,
             lambda r, _: self._on_auto_hide_sidebar_changed(r.get_active()),
         )
         misc_group.add(auto_hide_sidebar_row)
+
+        status_bar_row = Adw.SwitchRow(
+            title=_("Status Bar"),
+            subtitle=_("Connection, CPU/RAM/disk, encoding and font at the bottom of the window."),
+        )
+        status_bar_row.set_active(self.settings_manager.get("status_bar_visible", True))
+        status_bar_row.connect(
+            _NOTIFY_ACTIVE,
+            lambda r, _: self._on_setting_changed("status_bar_visible", r.get_active()),
+        )
+        misc_group.add(status_bar_row)
 
         text_blink_row = Adw.ComboRow(
             title=_("Blinking Text"),

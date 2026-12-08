@@ -18,6 +18,7 @@ from . import command_toolbar as _cmd_toolbar
 from .activity_rail_controller import ActivityRailController
 from .header_bar_builder import build_header_bar as _build_header_bar
 from .sidebar_builder import build_sidebar as _build_sidebar
+from .widgets.status_bar import StatusBar
 
 # Lazy import for menus - only loaded when main menu is first shown
 # from .menus import MainApplicationMenu
@@ -139,8 +140,10 @@ class WindowUIBuilder:
         self.ai_assistant_button = None
         self.rail_controller = None
         self.sidebar_pages = None
-        self.history_panel = None
+        self.status_bar = None
         self.tab_strip = None
+        self.history_panel = None
+        self.monitor_panel = None
         self.ai_chat_panel: Any = None
         self.ai_paned = None
         self.command_toolbar = None  # Toolbar for pinned commands
@@ -474,9 +477,18 @@ class WindowUIBuilder:
         self.ai_chat_panel = None
         self._ai_panel_visible = False
 
+        self.status_bar = StatusBar()
+        self.status_bar.on_metrics_activated = lambda: (
+            self.rail_controller.show_page("monitor")
+        )
+        self.status_bar.set_visible(
+            bool(self.settings_manager.get("status_bar_visible", True))
+        )
+
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         content.append(self.tab_strip)
         content.append(self.ai_paned)
+        content.append(self.status_bar)
         return content
 
     def _setup_lazy_menu_popover(self) -> None:

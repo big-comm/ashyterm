@@ -5,7 +5,7 @@ import threading
 import time
 import weakref
 from enum import Enum
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Callable, Dict, List, Optional, Union
 
 import gi
 
@@ -41,6 +41,12 @@ class TerminalState(Enum):
     UNFOCUSED = "unfocused"
     EXITED = "exited"
     SPAWN_FAILED = "spawn_failed"
+
+
+# Registry statuses of a terminal whose process is still alive. "focused" and
+# "unfocused" replace "running" once the terminal is used; "connected" is set
+# when an SSH connection succeeds.
+LIVE_TERMINAL_STATUSES = frozenset({"running", "focused", "unfocused", "connected"})
 
 
 class TerminalLifecycleManager:
@@ -200,6 +206,21 @@ class TerminalRegistry:
         self._terminal_refs: Dict[int, weakref.ReferenceType] = {}
         self._lock = threading.RLock()
         self._next_id = 1
+        self._change_listeners: List[Callable[[], None]] = []
+
+    def add_change_listener(self, listener: Callable[[], None]) -> None:
+        """Call ``listener`` after a terminal is added, removed or changes status.
+
+        Runs on whichever thread made the change, outside the registry lock.
+        """
+        self._change_listeners.append(listener)
+
+    def _notify_changed(self) -> None:
+        for listener in list(self._change_listeners):
+            try:
+                listener()
+            except Exception as exc:
+                self.logger.debug(f"Registry listener failed: {exc}")
 
     def register_terminal(
         self,
@@ -222,7 +243,8 @@ class TerminalRegistry:
                 self._cleanup_terminal_ref(terminal_id)
 
             self._terminal_refs[terminal_id] = weakref.ref(terminal, cleanup_callback)
-            return terminal_id
+        self._notify_changed()
+        return terminal_id
 
     def reregister_terminal(
         self, terminal: Vte.Terminal, terminal_id: int, terminal_info: Dict[str, Any]
@@ -260,11 +282,16 @@ class TerminalRegistry:
             if terminal_id in self._terminals:
                 self._terminals[terminal_id]["process_id"] = process_id
                 self._terminals[terminal_id]["status"] = "running"
+            else:
+                return
+        self._notify_changed()
 
     def update_terminal_status(self, terminal_id: int, status: str) -> None:
         with self._lock:
-            if terminal_id in self._terminals:
-                self._terminals[terminal_id]["status"] = status
+            if terminal_id not in self._terminals:
+                return
+            self._terminals[terminal_id]["status"] = status
+        self._notify_changed()
 
     def get_terminal_id(self, terminal: Vte.Terminal) -> Optional[int]:
         """Get terminal ID for a given terminal widget."""
@@ -286,12 +313,12 @@ class TerminalRegistry:
 
     def unregister_terminal(self, terminal_id: int) -> bool:
         with self._lock:
-            if terminal_id in self._terminals:
-                del self._terminals[terminal_id]
-                if terminal_id in self._terminal_refs:
-                    del self._terminal_refs[terminal_id]
-                return True
-            return False
+            if terminal_id not in self._terminals:
+                return False
+            del self._terminals[terminal_id]
+            self._terminal_refs.pop(terminal_id, None)
+        self._notify_changed()
+        return True
 
     def _cleanup_terminal_ref(self, terminal_id: int) -> None:
         with self._lock:
@@ -356,18 +383,20 @@ class TerminalRegistry:
     ) -> None:
         """Update the connection status of an SSH/SFTP terminal."""
         with self._lock:
-            if terminal_id in self._terminals:
-                info = self._terminals[terminal_id]
-                if connected:
-                    info["status"] = "connected"
-                    info["connected_at"] = time.time()
-                    info.pop("last_error", None)
-                    info["reconnect_attempts"] = 0
-                else:
-                    info["status"] = "disconnected"
-                    info["disconnected_at"] = time.time()
-                    if error_message:
-                        info["last_error"] = error_message
+            info = self._terminals.get(terminal_id)
+            if info is None:
+                return
+            if connected:
+                info["status"] = "connected"
+                info["connected_at"] = time.time()
+                info.pop("last_error", None)
+                info["reconnect_attempts"] = 0
+            else:
+                info["status"] = "disconnected"
+                info["disconnected_at"] = time.time()
+                if error_message:
+                    info["last_error"] = error_message
+        self._notify_changed()
 
     def increment_reconnect_attempts(self, terminal_id: int) -> int:
         """Increment and return the reconnect attempt count for a terminal."""

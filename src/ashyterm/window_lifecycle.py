@@ -10,10 +10,11 @@ gi.require_version("Adw", "1")
 gi.require_version("Vte", "3.91")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
-from .data.connection_history import get_connection_history
 from .ptyd.shell import kept_sessions
+from .data.connection_history import get_connection_history
 from .sessions.models import LayoutItem, SessionFolder, SessionItem
 from .terminal.manager import TerminalManager
+from .ui.status_controller import StatusController
 from .utils.translation_utils import _
 
 
@@ -32,6 +33,7 @@ class WindowLifecycleMixin:
         )
         self.command_manager_dialog = None
         self.connection_history = get_connection_history()
+        self.status_controller = None
 
         self.current_search_terminal = None
         self.search_current_occurrence = 0
@@ -114,6 +116,9 @@ class WindowLifecycleMixin:
         self.state_manager = WindowStateManager(self)
         self.action_handler = WindowActions(self)
         self.sidebar_manager = SidebarManager(self, self.ui_builder)
+        self.status_controller = StatusController(
+            self, self.ui_builder.status_bar, self.ui_builder.monitor_panel
+        )
         self.ui_builder.rail_controller.sync()
 
     def _assign_ui_components(self):
@@ -409,6 +414,9 @@ class WindowLifecycleMixin:
             self._handle_ai_assistant_setting_change(new_value)
         elif key == "gtk_theme":
             self._handle_gtk_theme_change(new_value)
+        elif key == "status_bar_visible":
+            if self.status_controller is not None:
+                self.status_controller.set_status_bar_visible(bool(new_value))
         elif key == "auto_hide_sidebar":
             self.sidebar_manager.handle_auto_hide_change(new_value)
         elif key == "tab_alignment":
@@ -533,6 +541,8 @@ class WindowLifecycleMixin:
 
         self.search_manager.hide_if_terminal_changed()
         self.terminal_manager._update_title(terminal)
+        if self.status_controller is not None:
+            self.status_controller.refresh()
 
     def _on_session_opened(self, session: SessionItem, kind: str) -> None:
         """Record a connection in the history panel."""
@@ -687,6 +697,9 @@ class WindowLifecycleMixin:
             return
         self._cleanup_performed = True
         self.logger.info("Performing window cleanup")
+
+        if self.status_controller is not None:
+            self.status_controller.shutdown()
 
         if hasattr(self, "ai_assistant") and self.ai_assistant:
             self.ai_assistant.shutdown()
