@@ -181,9 +181,24 @@ def build_sidebar(builder: "WindowUIBuilder") -> Gtk.Widget:
         builder.inline_context_menu_box, "context-menu"
     )
 
-    # Pages selected from the activity rail (only the sessions page for now)
+    # Pages selected from the activity rail: sessions (the stack above) and
+    # the connection history.
+    from .widgets.history_panel import HistoryPanel
+
+    builder.history_panel = HistoryPanel(builder.window.connection_history)
+    builder.history_panel.connect(
+        "session-activated", builder.window._on_history_session_activated
+    )
     builder.sidebar_pages = Gtk.Stack(vexpand=True)
     builder.sidebar_pages.add_named(builder.sidebar_main_stack, "sessions")
+    builder.sidebar_pages.add_named(builder.history_panel, "history")
+    # Entries are recorded while another page is shown: refresh on show.
+    builder.sidebar_pages.connect(
+        "notify::visible-child-name",
+        lambda stack, _p: builder.history_panel.refresh()
+        if stack.get_visible_child_name() == "history"
+        else None,
+    )
     sidebar_box.append(builder.sidebar_pages)
 
     # Legacy alias: the rest of the window still refers to

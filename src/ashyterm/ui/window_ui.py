@@ -139,6 +139,7 @@ class WindowUIBuilder:
         self.ai_assistant_button = None
         self.rail_controller = None
         self.sidebar_pages = None
+        self.history_panel = None
         self.tab_strip = None
         self.ai_chat_panel: Any = None
         self.ai_paned = None

@@ -10,6 +10,7 @@ gi.require_version("Adw", "1")
 gi.require_version("Vte", "3.91")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
+from .data.connection_history import get_connection_history
 from .ptyd.shell import kept_sessions
 from .sessions.models import LayoutItem, SessionFolder, SessionItem
 from .terminal.manager import TerminalManager
@@ -30,6 +31,7 @@ class WindowLifecycleMixin:
             weakref.WeakKeyDictionary()
         )
         self.command_manager_dialog = None
+        self.connection_history = get_connection_history()
 
         self.current_search_terminal = None
         self.search_current_occurrence = 0
@@ -100,6 +102,7 @@ class WindowLifecycleMixin:
             on_tab_count_changed=self._update_tab_layout,
         )
         self.terminal_manager.set_tab_manager(self.tab_manager)
+        self.tab_manager.on_session_opened = self._on_session_opened
 
         self.ui_builder = WindowUIBuilder(self)
         self.ui_builder.build_ui()
@@ -530,6 +533,25 @@ class WindowLifecycleMixin:
 
         self.search_manager.hide_if_terminal_changed()
         self.terminal_manager._update_title(terminal)
+
+    def _on_session_opened(self, session: SessionItem, kind: str) -> None:
+        """Record a connection in the history panel."""
+        try:
+            self.connection_history.record(session.name, session.host or "", kind)
+        except Exception as exc:
+            self.logger.debug(f"Could not record connection history: {exc}")
+
+    def _on_history_session_activated(self, _panel, session_name: str) -> None:
+        """Re-open a session picked from the history panel."""
+        session = next(
+            (item for item in self.session_store if item.name == session_name), None
+        )
+        if session is None:
+            self.toast_overlay.add_toast(
+                Adw.Toast(title=_("This session no longer exists."))
+            )
+            return
+        self._on_session_activated(session)
 
     def _on_session_activated(self, session: SessionItem) -> None:
         from .utils.security import validate_session_data

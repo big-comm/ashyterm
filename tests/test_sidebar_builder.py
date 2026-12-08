@@ -3,11 +3,15 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import tempfile
+from pathlib import Path
+
 import gi
 
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk
 
+from ashyterm.data.connection_history import ConnectionHistory
 from ashyterm.ui.sidebar_builder import build_sidebar
 
 
@@ -17,7 +21,12 @@ def _stub_builder() -> SimpleNamespace:
     # Real Gtk widget since scrolled.set_child rejects MagicMock.
     session_tree.get_widget = MagicMock(return_value=Gtk.Box())
     session_tree.filter_model.get_n_items = MagicMock(return_value=1)
+    history_path = Path(tempfile.mkdtemp()) / "history.json"
     return SimpleNamespace(
+        window=SimpleNamespace(
+            connection_history=ConnectionHistory(history_path),
+            _on_history_session_activated=lambda *_args: None,
+        ),
         tooltip_helper=MagicMock(),
         session_tree=session_tree,
         # Fields the builder will write back onto us.
@@ -32,6 +41,7 @@ def _stub_builder() -> SimpleNamespace:
         inline_context_menu_box=None,
         sidebar_pages=None,
         pin_sidebar_button=None,
+        history_panel=None,
     )
 
 

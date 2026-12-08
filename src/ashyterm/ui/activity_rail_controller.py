@@ -15,7 +15,7 @@ from .widgets.activity_rail import ActivityRail
 if TYPE_CHECKING:
     from .window_ui import WindowUIBuilder
 
-_PAGE_KEYS = ("sessions",)
+_PAGE_KEYS = ("sessions", "history")
 
 
 class ActivityRailController:
@@ -68,6 +68,13 @@ class ActivityRailController:
             ),
             momentary=True,
             shortcut_action="show-command-manager",
+        )
+        rail.add_item(
+            "history",
+            "view-history-symbolic",
+            _("History"),
+            _("Connection History"),
+            lambda active: self._on_page_toggled("history", active),
         )
         rail.add_spacer()
         rail.add_item(

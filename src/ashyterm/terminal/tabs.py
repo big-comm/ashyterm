@@ -172,6 +172,8 @@ class TabManager:
         self.on_detach_tab_requested = on_detach_tab_callback
         self.scrolled_tab_bar = scrolled_tab_bar
         self.on_tab_count_changed = on_tab_count_changed
+        # Called with (session, kind) when an SSH/SFTP tab opens (connection history)
+        self.on_session_opened: Optional[Callable[[SessionItem, str], None]] = None
 
         self.view_stack = Adw.ViewStack()
         self.tab_bar_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
@@ -402,6 +404,7 @@ class TabManager:
         )
         if terminal:
             self._create_tab_for_terminal(terminal, session)
+            self._notify_session_opened(session, "ssh")
         return terminal
 
     def create_sftp_tab(self, session: SessionItem) -> Optional[Vte.Terminal]:
@@ -411,7 +414,12 @@ class TabManager:
             sftp_session = SessionItem.from_dict(session.to_dict())
             sftp_session.name = self._generate_unique_sftp_name(session.name)
             self._create_tab_for_terminal(terminal, sftp_session)
+            self._notify_session_opened(session, "sftp")
         return terminal
+
+    def _notify_session_opened(self, session: SessionItem, kind: str) -> None:
+        if self.on_session_opened is not None:
+            self.on_session_opened(session, kind)
 
     def _generate_unique_sftp_name(self, base_session_name: str) -> str:
         existing_names = (

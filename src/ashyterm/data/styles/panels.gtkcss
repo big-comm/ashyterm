@@ -1,0 +1,16 @@
+/* History side panel */
+.ashy-history-panel { padding: 12px; }
+.ashy-history-title { font-weight: 700; font-size: 1.05em; }
+.ashy-history-list { background: transparent; }
+.ashy-history-row {
+  border-radius: 10px;
+  margin: 3px 0;
+  border: 1px solid alpha(currentColor, 0.08);
+  background: alpha(currentColor, 0.04);
+}
+.ashy-history-row:hover { background: alpha(currentColor, 0.08); }
+.ashy-history-icon { color: #2f6df6; }
+.ashy-history-name { font-weight: 700; }
+.ashy-history-sub, .ashy-history-time { opacity: 0.6; font-size: 0.85em; }
+.ashy-history-remove { min-width: 24px; min-height: 24px; padding: 0; opacity: 0.5; }
+.ashy-history-remove:hover { opacity: 1; }
