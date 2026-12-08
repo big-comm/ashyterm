@@ -577,7 +577,7 @@ class WindowActions:
         self._hide_tooltip()
         self.window._show_command_manager_dialog()
 
-    def preferences(self, *_args: Any) -> None:
+    def preferences(self, *_args: Any, page: str = "") -> None:
         self._hide_tooltip()
         from .dialogs import PreferencesDialog
 
@@ -594,6 +594,8 @@ class WindowActions:
             "font-changed",
             lambda d, f: self.window.terminal_manager.apply_settings_to_all_terminals(),
         )
+        if page:
+            dialog.set_visible_page_name(page)
         GLib.idle_add(lambda: dialog.present())
 
     def shortcuts(self, *_args: Any) -> None:
