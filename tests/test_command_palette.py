@@ -43,8 +43,8 @@ class CommandPaletteFilterTests(unittest.TestCase):
 
 
 def test_preference_rows_indexed_once(monkeypatch) -> None:
-    # Indexing builds a PreferencesDialog that is never freed, so a second
-    # palette opening must reuse the first index.
+    # Indexing builds a whole PreferencesDialog, so a second palette opening
+    # must reuse the first index.
     calls = []
 
     def index(window):

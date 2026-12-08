@@ -1,5 +1,8 @@
 # ashyterm/ui/dialogs/preferences_dialog.py
 
+from types import MethodType
+from typing import Any, Callable
+
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -17,6 +20,19 @@ from ...utils.sound import (
     play_notification_sound,
 )
 from .base_dialog import create_mapped_combo_row
+
+
+def _weak_handler(method: MethodType, *leading: Any) -> Callable[..., Any]:
+    """Callback calling `method` with `leading` first, holding its dialog weakly.
+
+    A child widget's handler holding the dialog strongly forms a cycle through
+    GObject that Python never collects, so every closed dialog stayed in memory.
+    """
+    # A GObject weak reference, not weakref: PyGObject drops the Python wrapper
+    # of a live object and rebuilds it on demand, which kills a weakref early.
+    dialog = method.__self__.weak_ref()
+    function = method.__func__
+    return lambda *args: function(dialog(), *leading, *args)
 
 
 class PreferencesDialog(Adw.PreferencesWindow):
@@ -47,24 +63,14 @@ class PreferencesDialog(Adw.PreferencesWindow):
         self.logger = get_logger("ashyterm.ui.dialogs.preferences")
         self.settings_manager = settings_manager
 
-        # Connect to settings changes
+        # The settings manager holds this listener weakly, so it ends with the dialog.
         self.settings_manager.add_change_listener(self._on_external_setting_change)
-
-        # Ensure cleanup on destruction to prevent memory leaks and segfaults
-        self.connect("destroy", self._on_destroy_preferences)
 
         self._setup_appearance_page()
         self._setup_terminal_page()
         self._setup_profiles_page()
         self._setup_advanced_page()
         self.logger.info("Preferences dialog initialized")
-
-    def _on_destroy_preferences(self, _widget) -> None:
-        """Cleanup resources when dialog is destroyed."""
-        if self.settings_manager:
-            self.settings_manager.remove_change_listener(
-                self._on_external_setting_change
-            )
 
     def _on_external_setting_change(self, key: str, _old_value, new_value) -> None:
         """Handle settings changes from external sources."""
@@ -93,13 +99,15 @@ class PreferencesDialog(Adw.PreferencesWindow):
         row.set_active(self.settings_manager.get(setting_key, default_value))
         row.connect(
             "notify::active",
-            lambda r, _: self._on_setting_changed(setting_key, r.get_active()),
+            _weak_handler(self._on_switch_row_changed, setting_key),
         )
         return row
 
     def _setup_appearance_page(self) -> None:
         page = Adw.PreferencesPage(
-            name="appearance", title=_("Appearance"), icon_name="preferences-desktop-display-symbolic"
+            name="appearance",
+            title=_("Appearance"),
+            icon_name="preferences-desktop-display-symbolic",
         )
         self.add(page)
 
@@ -115,7 +123,7 @@ class PreferencesDialog(Adw.PreferencesWindow):
         a11y_label(self.font_button, _("Select terminal font"))
         current_font = self.settings_manager.get("font", "Monospace 10")
         self.font_button.set_label(current_font)
-        self.font_button.connect("clicked", self._on_select_font_clicked)
+        self.font_button.connect("clicked", _weak_handler(self._on_select_font_clicked))
 
         font_row.add_suffix(self.font_button)
         font_row.set_activatable_widget(self.font_button)
@@ -124,7 +132,9 @@ class PreferencesDialog(Adw.PreferencesWindow):
         self.spacing_spin = Adw.SpinRow.new_with_range(0.8, 2.0, 0.05)
         self.spacing_spin.set_title(_("Line Spacing"))
         self.spacing_spin.set_value(self.settings_manager.get("line_spacing", 1.0))
-        self.spacing_spin.connect("notify::value", self._on_line_spacing_changed)
+        self.spacing_spin.connect(
+            "notify::value", _weak_handler(self._on_line_spacing_changed)
+        )
         font_group.add(self.spacing_spin)
 
         misc_group = Adw.PreferencesGroup()
@@ -141,7 +151,9 @@ class PreferencesDialog(Adw.PreferencesWindow):
         self.transparency_scale.set_value_pos(Gtk.PositionType.RIGHT)
         self.transparency_scale.set_hexpand(True)
         a11y_label(self.transparency_scale, _("Terminal Transparency"))
-        self.transparency_scale.connect("value-changed", self._on_transparency_changed)
+        self.transparency_scale.connect(
+            "value-changed", _weak_handler(self._on_transparency_changed)
+        )
         transparency_row.add_suffix(self.transparency_scale)
         transparency_row.set_activatable_widget(self.transparency_scale)
         misc_group.add(transparency_row)
@@ -160,7 +172,7 @@ class PreferencesDialog(Adw.PreferencesWindow):
         self.headerbar_transparency_scale.set_hexpand(True)
         a11y_label(self.headerbar_transparency_scale, _("Headerbar Transparency"))
         self.headerbar_transparency_scale.connect(
-            "value-changed", self._on_headerbar_transparency_changed
+            "value-changed", _weak_handler(self._on_headerbar_transparency_changed)
         )
         headerbar_transparency_row.add_suffix(self.headerbar_transparency_scale)
         headerbar_transparency_row.set_activatable_widget(
@@ -185,7 +197,7 @@ class PreferencesDialog(Adw.PreferencesWindow):
         )
         auto_hide_sidebar_row.connect(
             "notify::active",
-            lambda r, _: self._on_auto_hide_sidebar_changed(r.get_active()),
+            _weak_handler(self._on_switch_row_changed, "auto_hide_sidebar"),
         )
         misc_group.add(auto_hide_sidebar_row)
 
@@ -194,7 +206,9 @@ class PreferencesDialog(Adw.PreferencesWindow):
         )
         text_blink_row.set_model(Gtk.StringList.new([_("When focused"), _("Always")]))
         text_blink_row.set_selected(self.settings_manager.get("text_blink_mode", 0))
-        text_blink_row.connect("notify::selected", self._on_text_blink_mode_changed)
+        text_blink_row.connect(
+            "notify::selected", _weak_handler(self._on_text_blink_mode_changed)
+        )
         misc_group.add(text_blink_row)
 
         tab_alignment_row = Adw.ComboRow(
@@ -204,7 +218,9 @@ class PreferencesDialog(Adw.PreferencesWindow):
         current_alignment = self.settings_manager.get("tab_alignment", "center")
         selected_index = 0 if current_alignment == "left" else 1
         tab_alignment_row.set_selected(selected_index)
-        tab_alignment_row.connect("notify::selected", self._on_tab_alignment_changed)
+        tab_alignment_row.connect(
+            "notify::selected", _weak_handler(self._on_tab_alignment_changed)
+        )
         misc_group.add(tab_alignment_row)
 
         # Icon Theme Strategy - Performance optimization for GTK4 startup
@@ -217,7 +233,9 @@ class PreferencesDialog(Adw.PreferencesWindow):
         current_strategy = self.settings_manager.get("icon_theme_strategy", "ashy")
         icon_strategy_index = 0 if current_strategy == "ashy" else 1
         icon_theme_row.set_selected(icon_strategy_index)
-        icon_theme_row.connect("notify::selected", self._on_icon_theme_changed)
+        icon_theme_row.connect(
+            "notify::selected", _weak_handler(self._on_icon_theme_changed)
+        )
         misc_group.add(icon_theme_row)
 
         # Headerbar buttons behavior when maximized
@@ -241,13 +259,15 @@ class PreferencesDialog(Adw.PreferencesWindow):
         btn_setting_map = {"auto": 0, "always": 1, "never": 2}
         headerbar_buttons_row.set_selected(btn_setting_map.get(current_btn_setting, 0))
         headerbar_buttons_row.connect(
-            "notify::selected", self._on_headerbar_buttons_mode_changed
+            "notify::selected", _weak_handler(self._on_headerbar_buttons_mode_changed)
         )
         misc_group.add(headerbar_buttons_row)
 
     def _setup_terminal_page(self) -> None:
         page = Adw.PreferencesPage(
-            name="terminal", title=_("Terminal"), icon_name="utilities-terminal-symbolic"
+            name="terminal",
+            title=_("Terminal"),
+            icon_name="utilities-terminal-symbolic",
         )
         self.add(page)
 
@@ -265,9 +285,7 @@ class PreferencesDialog(Adw.PreferencesWindow):
                 _("Focus existing window"),
             ],
             current_value=self.settings_manager.get("new_instance_behavior", "new_tab"),
-            on_change=lambda val: self._on_setting_changed(
-                "new_instance_behavior", val
-            ),
+            on_change=_weak_handler(self._on_setting_changed, "new_instance_behavior"),
             subtitle=_("Action when the application is launched while already open"),
         )
         behavior_group.add(instance_behavior_row)
@@ -282,7 +300,9 @@ class PreferencesDialog(Adw.PreferencesWindow):
             Gtk.StringList.new([_("Block"), _("I-Beam"), _("Underline")])
         )
         cursor_shape_row.set_selected(self.settings_manager.get("cursor_shape", 0))
-        cursor_shape_row.connect("notify::selected", self._on_cursor_shape_changed)
+        cursor_shape_row.connect(
+            "notify::selected", _weak_handler(self._on_cursor_shape_changed)
+        )
         cursor_group.add(cursor_shape_row)
 
         cursor_blink_row = Adw.ComboRow(
@@ -292,7 +312,9 @@ class PreferencesDialog(Adw.PreferencesWindow):
             Gtk.StringList.new([_("Follow System"), _("On"), _("Off")])
         )
         cursor_blink_row.set_selected(self.settings_manager.get("cursor_blink", 0))
-        cursor_blink_row.connect("notify::selected", self._on_cursor_blink_changed)
+        cursor_blink_row.connect(
+            "notify::selected", _weak_handler(self._on_cursor_blink_changed)
+        )
         cursor_group.add(cursor_blink_row)
 
         scrolling_group = Adw.PreferencesGroup()
@@ -312,7 +334,7 @@ class PreferencesDialog(Adw.PreferencesWindow):
         )
         scroll_mode_row.set_selected(selected_scroll_mode)
         scroll_mode_row.connect(
-            "notify::selected", self._on_terminal_scroll_mode_changed
+            "notify::selected", _weak_handler(self._on_terminal_scroll_mode_changed)
         )
         scrolling_group.add(scroll_mode_row)
 
@@ -320,7 +342,9 @@ class PreferencesDialog(Adw.PreferencesWindow):
         scrollback_spin.set_title(_("History Limit"))
         scrollback_spin.set_subtitle(_("0 for unlimited"))
         scrollback_spin.set_value(self.settings_manager.get("scrollback_lines", 10000))
-        scrollback_spin.connect("notify::value", self._on_scrollback_changed)
+        scrollback_spin.connect(
+            "notify::value", _weak_handler(self._on_scrollback_changed)
+        )
         scrolling_group.add(scrollback_spin)
 
         mouse_scroll_spin = Adw.SpinRow.new_with_range(1, 500, 1)
@@ -330,7 +354,7 @@ class PreferencesDialog(Adw.PreferencesWindow):
             self.settings_manager.get("mouse_scroll_sensitivity", 30.0)
         )
         mouse_scroll_spin.connect(
-            "notify::value", self._on_mouse_scroll_sensitivity_changed
+            "notify::value", _weak_handler(self._on_mouse_scroll_sensitivity_changed)
         )
         scrolling_group.add(mouse_scroll_spin)
 
@@ -341,7 +365,7 @@ class PreferencesDialog(Adw.PreferencesWindow):
             self.settings_manager.get("touchpad_scroll_sensitivity", 50.0)
         )
         touchpad_scroll_spin.connect(
-            "notify::value", self._on_touchpad_scroll_sensitivity_changed
+            "notify::value", _weak_handler(self._on_touchpad_scroll_sensitivity_changed)
         )
         scrolling_group.add(touchpad_scroll_spin)
 
@@ -390,7 +414,9 @@ class PreferencesDialog(Adw.PreferencesWindow):
         if isinstance(kinetic_raw, bool):
             kinetic_raw = 50 if kinetic_raw else 0
         kinetic_spin.set_value(int(kinetic_raw))
-        kinetic_spin.connect("notify::value", self._on_kinetic_scrolling_changed)
+        kinetic_spin.connect(
+            "notify::value", _weak_handler(self._on_kinetic_scrolling_changed)
+        )
         scrolling_group.add(kinetic_spin)
 
         # Notifications group
@@ -407,7 +433,9 @@ class PreferencesDialog(Adw.PreferencesWindow):
         cmd_notify_spin.set_value(
             self.settings_manager.get("long_command_threshold", 30)
         )
-        cmd_notify_spin.connect("notify::value", self._on_long_cmd_threshold_changed)
+        cmd_notify_spin.connect(
+            "notify::value", _weak_handler(self._on_long_cmd_threshold_changed)
+        )
         notifications_group.add(cmd_notify_spin)
 
         self._add_tab_attention_rows(notifications_group)
@@ -442,7 +470,7 @@ class PreferencesDialog(Adw.PreferencesWindow):
             sound_values,
             displays,
             self.settings_manager.get("tab_attention_sound", SOUND_NONE),
-            lambda value: self._on_setting_changed("tab_attention_sound", value),
+            _weak_handler(self._on_setting_changed, "tab_attention_sound"),
             subtitle=_("Plays when a background tab finishes a task"),
         )
         preview_button = Gtk.Button(
@@ -450,7 +478,7 @@ class PreferencesDialog(Adw.PreferencesWindow):
         )
         preview_button.add_css_class("flat")
         a11y_label(preview_button, _("Test sound"))
-        preview_button.connect("clicked", self._on_test_attention_sound)
+        preview_button.connect("clicked", _weak_handler(self._on_test_attention_sound))
         self._attention_sound_row.add_suffix(preview_button)
         group.add(self._attention_sound_row)
 
@@ -461,7 +489,9 @@ class PreferencesDialog(Adw.PreferencesWindow):
         self._attention_color_button = Gtk.Button(valign=Gtk.Align.CENTER)
         self._attention_color_button.add_css_class("flat")
         a11y_label(self._attention_color_button, _("Choose color"))
-        self._attention_color_button.connect("clicked", self._on_pick_attention_color)
+        self._attention_color_button.connect(
+            "clicked", _weak_handler(self._on_pick_attention_color)
+        )
         self._update_attention_color_button()
         color_row.add_suffix(self._attention_color_button)
 
@@ -470,7 +500,7 @@ class PreferencesDialog(Adw.PreferencesWindow):
         )
         reset_button.add_css_class("flat")
         a11y_label(reset_button, _("Use theme color"))
-        reset_button.connect("clicked", self._on_reset_attention_color)
+        reset_button.connect("clicked", _weak_handler(self._on_reset_attention_color))
         color_row.add_suffix(reset_button)
         group.add(color_row)
 
@@ -485,7 +515,9 @@ class PreferencesDialog(Adw.PreferencesWindow):
         swatch.set_size_request(24, 24)
         swatch.add_css_class("circular")
         provider = Gtk.CssProvider()
-        provider.load_from_string(f"box {{ background: {color}; border-radius: 12px; }}")
+        provider.load_from_string(
+            f"box {{ background: {color}; border-radius: 12px; }}"
+        )
         swatch.get_style_context().add_provider(
             provider, Gtk.STYLE_PROVIDER_PRIORITY_USER
         )
@@ -499,9 +531,7 @@ class PreferencesDialog(Adw.PreferencesWindow):
 
     def _on_pick_attention_color(self, _button) -> None:
         dialog = Gtk.ColorDialog(title=_("Tab Notification Color"))
-        dialog.choose_rgba(
-            self.get_root(), None, None, self._on_attention_color_chosen
-        )
+        dialog.choose_rgba(self.get_root(), None, None, self._on_attention_color_chosen)
 
     def _on_attention_color_chosen(self, dialog, result) -> None:
         try:
@@ -539,7 +569,9 @@ class PreferencesDialog(Adw.PreferencesWindow):
 
     def _setup_profiles_page(self) -> None:
         page = Adw.PreferencesPage(
-            name="profiles", title=_("Profiles & Data"), icon_name="folder-saved-search-symbolic"
+            name="profiles",
+            title=_("Profiles & Data"),
+            icon_name="folder-saved-search-symbolic",
         )
         self.add(page)
 
@@ -558,8 +590,8 @@ class PreferencesDialog(Adw.PreferencesWindow):
             current_value=self.settings_manager.get(
                 "close_multiple_tabs_policy", "ask"
             ),
-            on_change=lambda val: self._on_setting_changed(
-                "close_multiple_tabs_policy", val
+            on_change=_weak_handler(
+                self._on_setting_changed, "close_multiple_tabs_policy"
             ),
             subtitle=_("Behavior when closing with multiple tabs open"),
         )
@@ -583,7 +615,7 @@ class PreferencesDialog(Adw.PreferencesWindow):
         )
         backup_now_button = Gtk.Button(label=_("Create Backup..."))
         backup_now_button.set_valign(Gtk.Align.CENTER)
-        backup_now_button.connect("clicked", self._on_backup_now_clicked)
+        backup_now_button.connect("clicked", _weak_handler(self._on_backup_now_clicked))
         backup_now_row.add_suffix(backup_now_button)
         backup_now_row.set_activatable_widget(backup_now_button)
         backup_group.add(backup_now_row)
@@ -593,7 +625,9 @@ class PreferencesDialog(Adw.PreferencesWindow):
         )
         restore_button = Gtk.Button(label=_("Restore..."))
         restore_button.set_valign(Gtk.Align.CENTER)
-        restore_button.connect("clicked", self._on_restore_backup_clicked)
+        restore_button.connect(
+            "clicked", _weak_handler(self._on_restore_backup_clicked)
+        )
         restore_row.add_suffix(restore_button)
         restore_row.set_activatable_widget(restore_button)
         backup_group.add(restore_row)
@@ -626,7 +660,9 @@ class PreferencesDialog(Adw.PreferencesWindow):
         persist_spin.set_value(
             self.settings_manager.get("ssh_control_persist_duration", 600)
         )
-        persist_spin.connect("notify::value", self._on_ssh_persist_changed)
+        persist_spin.connect(
+            "notify::value", _weak_handler(self._on_ssh_persist_changed)
+        )
         ssh_group.add(persist_spin)
 
         rsync_compression_row = create_mapped_combo_row(
@@ -640,8 +676,8 @@ class PreferencesDialog(Adw.PreferencesWindow):
             current_value=self.settings_manager.get(
                 "file_transfer_rsync_compression", "auto"
             ),
-            on_change=lambda val: self._on_setting_changed(
-                "file_transfer_rsync_compression", val
+            on_change=_weak_handler(
+                self._on_setting_changed, "file_transfer_rsync_compression"
             ),
             subtitle=_("Disable compression for already-compressed downloads"),
         )
@@ -663,9 +699,7 @@ class PreferencesDialog(Adw.PreferencesWindow):
         )
         parallel_requests_spin.connect(
             "notify::value",
-            lambda row, _pspec: self._on_setting_changed(
-                "file_transfer_parallel_requests", int(row.get_value())
-            ),
+            _weak_handler(self._on_int_row_changed, "file_transfer_parallel_requests"),
         )
         ssh_group.add(parallel_requests_spin)
 
@@ -677,8 +711,8 @@ class PreferencesDialog(Adw.PreferencesWindow):
         )
         acceleration_threshold_spin.connect(
             "notify::value",
-            lambda row, _pspec: self._on_setting_changed(
-                "file_transfer_accelerated_min_size_mb", int(row.get_value())
+            _weak_handler(
+                self._on_int_row_changed, "file_transfer_accelerated_min_size_mb"
             ),
         )
         ssh_group.add(acceleration_threshold_spin)
@@ -733,7 +767,9 @@ class PreferencesDialog(Adw.PreferencesWindow):
             )
         )
         backspace_row.set_selected(self.settings_manager.get("backspace_binding", 0))
-        backspace_row.connect("notify::selected", self._on_backspace_binding_changed)
+        backspace_row.connect(
+            "notify::selected", _weak_handler(self._on_backspace_binding_changed)
+        )
         compatibility_group.add(backspace_row)
 
         delete_row = Adw.ComboRow(
@@ -749,7 +785,9 @@ class PreferencesDialog(Adw.PreferencesWindow):
             )
         )
         delete_row.set_selected(self.settings_manager.get("delete_binding", 0))
-        delete_row.connect("notify::selected", self._on_delete_binding_changed)
+        delete_row.connect(
+            "notify::selected", _weak_handler(self._on_delete_binding_changed)
+        )
         compatibility_group.add(delete_row)
 
         cjk_width_row = Adw.ComboRow(
@@ -761,7 +799,9 @@ class PreferencesDialog(Adw.PreferencesWindow):
         cjk_width_row.set_selected(
             self.settings_manager.get("cjk_ambiguous_width", 1) - 1
         )
-        cjk_width_row.connect("notify::selected", self._on_cjk_width_changed)
+        cjk_width_row.connect(
+            "notify::selected", _weak_handler(self._on_cjk_width_changed)
+        )
         compatibility_group.add(cjk_width_row)
 
         selection_group = Adw.PreferencesGroup()
@@ -773,7 +813,7 @@ class PreferencesDialog(Adw.PreferencesWindow):
         word_chars_row.set_text(
             self.settings_manager.get("word_char_exceptions", "-_.:/~")
         )
-        word_chars_row.connect("changed", self._on_word_chars_changed)
+        word_chars_row.connect("changed", _weak_handler(self._on_word_chars_changed))
         selection_group.add(word_chars_row)
 
         log_group = Adw.PreferencesGroup()
@@ -798,7 +838,9 @@ class PreferencesDialog(Adw.PreferencesWindow):
         except ValueError:
             selected_index = 3
         log_level_row.set_selected(selected_index)
-        log_level_row.connect("notify::selected", self._on_log_level_changed)
+        log_level_row.connect(
+            "notify::selected", _weak_handler(self._on_log_level_changed)
+        )
         log_group.add(log_level_row)
 
         reset_group = Adw.PreferencesGroup()
@@ -808,7 +850,7 @@ class PreferencesDialog(Adw.PreferencesWindow):
         )
         reset_button = Gtk.Button(label=_("Reset"), css_classes=["destructive-action"])
         reset_button.set_valign(Gtk.Align.CENTER)
-        reset_button.connect("clicked", self._on_reset_settings_clicked)
+        reset_button.connect("clicked", _weak_handler(self._on_reset_settings_clicked))
         reset_row.add_suffix(reset_button)
         reset_row.set_activatable_widget(reset_button)
         reset_group.add(reset_row)
@@ -991,9 +1033,11 @@ class PreferencesDialog(Adw.PreferencesWindow):
         self.settings_manager.set(key, value)
         self.emit("setting-changed", key, value)
 
-    def _on_auto_hide_sidebar_changed(self, new_value: bool) -> None:
-        """Handle auto-hide sidebar setting change (applies in real-time)."""
-        self._on_setting_changed("auto_hide_sidebar", new_value)
+    def _on_switch_row_changed(self, key: str, row: Adw.SwitchRow, _pspec) -> None:
+        self._on_setting_changed(key, row.get_active())
+
+    def _on_int_row_changed(self, key: str, row: Adw.SpinRow, _pspec) -> None:
+        self._on_setting_changed(key, int(row.get_value()))
 
     def _on_reset_settings_clicked(self, button) -> None:
         dialog = Adw.AlertDialog(

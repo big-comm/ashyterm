@@ -160,7 +160,7 @@ def _individual_preference_entries(window, open_page) -> List[PaletteEntry]:
 def _index_preference_rows(window) -> List[Tuple[str, str, str]]:
     """Walk a throwaway PreferencesDialog for its rows.
 
-    The dialog is never freed (its signal handlers hold it), so this runs once
+    Building the dialog costs more than the palette itself, so this runs once
     per process rather than on every palette opening.
     """
     from .dialogs import PreferencesDialog
