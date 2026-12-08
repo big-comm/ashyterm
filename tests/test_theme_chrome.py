@@ -41,5 +41,7 @@ def test_neutral_scheme_gets_the_same_accent_tint_as_colorful_ones():
     params = ThemeEngine.get_theme_params(biglinux, 0)
     # BigLinux's #1c1c1c header is grey; the tint must pull it toward the accent
     assert params["ui_header_color"] != biglinux["headerbar_background"]
-    red, _green, blue = (int(params["ui_header_color"][i : i + 2], 16) for i in (1, 3, 5))
+    red, _green, blue = (
+        int(params["ui_header_color"][i : i + 2], 16) for i in (1, 3, 5)
+    )
     assert blue > red

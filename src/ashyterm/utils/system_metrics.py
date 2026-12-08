@@ -212,7 +212,11 @@ def parse_core_times(text: Optional[str]) -> List[Tuple[int, int]]:
     cores: List[Tuple[int, int]] = []
     for chunk in _chunks(text):
         parts = chunk.split()
-        if len(parts) < 5 or not parts[0].startswith("cpu") or not parts[0][3:].isdigit():
+        if (
+            len(parts) < 5
+            or not parts[0].startswith("cpu")
+            or not parts[0][3:].isdigit()
+        ):
             continue
         pair = parse_cpu_times("cpu " + " ".join(parts[1:]))
         if pair is not None:
@@ -301,10 +305,10 @@ def parse_df_disks(text: Optional[str]) -> Tuple[DiskInfo, ...]:
 # ``comm`` sits in parentheses and may itself contain spaces/parentheses, so the
 # LAST ")" closes it; the fields after it start at the process state.
 _PROC_AWK = (
-    "awk '{ s=$0; a=index(s,\"(\"); b=0; "
-    "for(i=length(s);i>0;i--) if(substr(s,i,1)==\")\"){b=i;break} "
-    "if(!b) next; n=split(substr(s,b+2),f,\" \"); "
-    "printf \"%s|%s|%d|%d;\", $1, substr(s,a+1,b-a-1), f[12]+f[13], f[22] }' "
+    'awk \'{ s=$0; a=index(s,"("); b=0; '
+    'for(i=length(s);i>0;i--) if(substr(s,i,1)==")"){b=i;break} '
+    'if(!b) next; n=split(substr(s,b+2),f," "); '
+    'printf "%s|%s|%d|%d;", $1, substr(s,a+1,b-a-1), f[12]+f[13], f[22] }\' '
     "/proc/[0-9]*/stat 2>/dev/null"
 )
 
@@ -502,7 +506,11 @@ def _local_disks() -> Tuple[DiskInfo, ...]:
             continue
         seen.add(device)
         disks.append(
-            DiskInfo(mount, max(0.0, min(100.0, used * 100.0 / usable)), st.f_blocks * st.f_frsize)
+            DiskInfo(
+                mount,
+                max(0.0, min(100.0, used * 100.0 / usable)),
+                st.f_blocks * st.f_frsize,
+            )
         )
     return tuple(disks)
 
@@ -767,7 +775,9 @@ def build_remote_script(
         "printf 'swaptotal=%s\\n' \"$(awk '/^SwapTotal:/ {print $2}' /proc/meminfo 2>/dev/null)\"",
         "printf 'swapfree=%s\\n' \"$(awk '/^SwapFree:/ {print $2}' /proc/meminfo 2>/dev/null)\"",
         "printf 'load=%s\\n' \"$(cat /proc/loadavg 2>/dev/null)\"",
-        "printf 'temp=%s\\n' \"$(cat /sys/class/thermal/thermal_zone*/temp 2>/dev/null | " + join + ")\"",
+        "printf 'temp=%s\\n' \"$(cat /sys/class/thermal/thermal_zone*/temp 2>/dev/null | "
+        + join
+        + ')"',
         f"printf 'disk=%s\\n' \"$(df -Pk {_df_path_arg(disk_path)} 2>/dev/null | tail -n 1)\"",
         f"printf 'disks=%s\\n' \"$(df -Pk 2>/dev/null | {join})\"",
         "printf 'uptime=%s\\n' \"$(awk '{print $1}' /proc/uptime 2>/dev/null)\"",
@@ -1131,7 +1141,9 @@ class MetricsPoller:
             self._deliver(on_error, message)
         return message, wait
 
-    def _failure_wait(self, failures: int, ever_sampled: bool, max_wait: float) -> float:
+    def _failure_wait(
+        self, failures: int, ever_sampled: bool, max_wait: float
+    ) -> float:
         """Exponential backoff; the first attempts retry quickly at startup."""
         wait = min(self._interval * (2**failures), max_wait)
         if not ever_sampled and failures <= _STARTUP_RETRY_ATTEMPTS:

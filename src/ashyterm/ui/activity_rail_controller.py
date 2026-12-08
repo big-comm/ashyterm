@@ -24,7 +24,9 @@ class ActivityRailController:
         self._syncing = False
         self.rail = self._build_rail()
         self.toggle_button = builder.rail_toggle_button
-        self.toggle_button.connect("toggled", lambda b: self.set_visible(b.get_active()))
+        self.toggle_button.connect(
+            "toggled", lambda b: self.set_visible(b.get_active())
+        )
 
         builder.toggle_sidebar_button.connect("toggled", lambda *_a: self._sync())
         builder.flap.connect("notify::show-sidebar", lambda *_a: self._sync())
@@ -60,8 +62,10 @@ class ActivityRailController:
             "utilities-terminal-symbolic",
             _("Commands"),
             _("Command Manager"),
-            lambda active: active
-            and builder.window.activate_action("win.show-command-manager", None),
+            lambda active: (
+                active
+                and builder.window.activate_action("win.show-command-manager", None)
+            ),
             momentary=True,
             shortcut_action="show-command-manager",
         )

@@ -11,7 +11,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 from ..utils.icons import icon_button
 from ..utils.logger import get_logger
-from ..utils.tooltip_helper import init_tooltip_helper
+from ..utils.tooltip_helper import get_tooltip_helper
 from ..utils.translation_utils import _
 from ..utils.accessibility import set_label as a11y_label
 from . import command_toolbar as _cmd_toolbar
@@ -59,9 +59,7 @@ class WindowUIBuilder:
         self.session_tree = window.session_tree
 
         # Initialize tooltip helper for custom tooltips (global singleton)
-        self.tooltip_helper = init_tooltip_helper(
-            self.settings_manager, window.get_application()
-        )
+        self.tooltip_helper = get_tooltip_helper()
 
         # WM settings for dynamic button layout (may not exist on all DEs like KDE)
         self.wm_settings = None

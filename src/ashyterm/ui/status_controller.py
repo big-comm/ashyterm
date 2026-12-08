@@ -1,17 +1,24 @@
 # ashyterm/ui/status_controller.py
-"""Keeps the status bar and monitor panel in sync with the
-active terminal, polling host metrics in the background."""
+"""Keeps the status bar and monitor panel in sync with the active terminal.
+
+The terminal state is re-read when something changes (tab/focus changes,
+registry updates, working directory or font changes), never on a timer. Host
+metrics are polled in the background: local ones while the status bar or the
+Monitor panel is shown, remote ones only while the Monitor panel is open, so
+an SSH session is never probed unless the user asked to see its metrics.
+"""
 
 from __future__ import annotations
 
 import os
 from typing import TYPE_CHECKING, Any, Dict, Optional, Tuple
 
-from gi.repository import GLib, Pango
+from gi.repository import GLib, GObject, Pango
 
 from ..sessions.models import SessionItem
 from ..terminal.registry import LIVE_TERMINAL_STATUSES
 from ..utils.logger import get_logger
+from ..utils.osc7 import parse_directory_uri
 from ..utils.translation_utils import _
 
 if TYPE_CHECKING:
@@ -21,9 +28,6 @@ if TYPE_CHECKING:
     from .widgets.status_bar import StatusBar
 
 POLL_INTERVAL_SECONDS = 3.0
-# Terminals turn "live" asynchronously (process spawn / SSH login) with no
-# event, so the tick is what notices it; keep it short.
-STATE_TICK_MS = 250
 
 # (terminal id, terminal type, live)
 _Signature = Tuple[Optional[int], str, bool]
@@ -51,7 +55,14 @@ class StatusController:
         # Last sample per terminal: shown instantly when switching back to a tab
         # while the fresh sample is still being collected.
         self._metrics_cache: Dict[int, "SystemMetrics"] = {}
-        self._tick_id = GLib.timeout_add(STATE_TICK_MS, self._tick)
+        self._shut_down = False
+        self._refresh_pending = False
+        # Terminal whose cwd/font signals we follow, and their handler ids
+        self._watched_terminal = None
+        self._watch_handlers: Tuple[int, ...] = ()
+        # Terminals turn "live" asynchronously (process spawn, SSH login):
+        # the registry tells us when that happens.
+        window.terminal_manager.registry.add_change_listener(self._on_registry_changed)
 
     # -- public API -------------------------------------------------------
 
@@ -71,9 +82,7 @@ class StatusController:
 
     def shutdown(self) -> None:
         self._shut_down = True
-        if self._tick_id:
-            GLib.source_remove(self._tick_id)
-            self._tick_id = 0
+        self._unwatch_terminal()
         self._stop_poller()
 
     # -- internals --------------------------------------------------------
@@ -82,14 +91,51 @@ class StatusController:
         """Terminal of the visible tab."""
         return self.window.tab_manager.get_selected_terminal()
 
-    def _tick(self) -> bool:
-        try:
-            self._evaluate()
-        except Exception as exc:  # never let the timer die
-            self.logger.debug(f"Status refresh failed: {exc}")
-        return GLib.SOURCE_CONTINUE
+    def _on_registry_changed(self) -> None:
+        """Registry callbacks may come from any thread: re-evaluate on idle."""
+        if self._refresh_pending or self._shut_down:
+            return
+        self._refresh_pending = True
+        GLib.idle_add(self._refresh_idle)
 
-    def _describe(self, terminal) -> Tuple[Optional[int], str, bool, Optional[SessionItem]]:
+    def _refresh_idle(self) -> bool:
+        self._refresh_pending = False
+        self._evaluate()
+        return GLib.SOURCE_REMOVE
+
+    def _watch_terminal(self, terminal) -> None:
+        """Follow the active terminal's working directory and font scale."""
+        if terminal is self._watched_terminal:
+            return
+        self._unwatch_terminal()
+        if terminal is None:
+            return
+        self._watched_terminal = terminal
+        self._watch_handlers = (
+            terminal.connect(
+                "current-directory-uri-changed", self._on_terminal_changed
+            ),
+            terminal.connect("notify::font-scale", self._on_terminal_changed),
+        )
+
+    def _unwatch_terminal(self) -> None:
+        terminal, handlers = self._watched_terminal, self._watch_handlers
+        self._watched_terminal, self._watch_handlers = None, ()
+        for handler in handlers:
+            if GObject.signal_handler_is_connected(terminal, handler):
+                terminal.disconnect(handler)
+
+    def _on_terminal_changed(self, terminal, *_args) -> None:
+        if terminal is self._watched_terminal:
+            self._update_terminal_info(terminal, self._signature_kind())
+            self._sync_disk_path(terminal)
+
+    def _signature_kind(self) -> str:
+        return self._signature[1] if self._signature else "none"
+
+    def _describe(
+        self, terminal
+    ) -> Tuple[Optional[int], str, bool, Optional[SessionItem]]:
         if terminal is None:
             return None, "none", False, None
         terminal_id = getattr(terminal, "terminal_id", None)
@@ -106,9 +152,10 @@ class StatusController:
         return terminal_id, info.get("type", "none"), live, session
 
     def _evaluate(self) -> None:
-        if getattr(self, "_shut_down", False):
+        if self._shut_down:
             return
         terminal = self._active_terminal()
+        self._watch_terminal(terminal)
         terminal_id, kind, live, session = self._describe(terminal)
         self._update_terminal_info(terminal, kind)
         self._sync_disk_path(terminal)
@@ -157,17 +204,13 @@ class StatusController:
         if terminal is None:
             self.status_bar.set_terminal_info(None, None, None)
             return
-        encoding = None
+        encoding = terminal.get_encoding() or "UTF-8"
         font_size = None
-        try:
-            encoding = terminal.get_encoding() or "UTF-8"
-            font = terminal.get_font()
-            if font is not None and font.get_size() > 0:
-                font_size = round(
-                    font.get_size() / Pango.SCALE * terminal.get_font_scale(), 1
-                )
-        except Exception:
-            pass
+        font = terminal.get_font()
+        if font is not None and font.get_size() > 0:
+            font_size = round(
+                font.get_size() / Pango.SCALE * terminal.get_font_scale(), 1
+            )
         shell = None
         if kind == "local":
             shell = os.path.basename(os.environ.get("SHELL", "")) or None
@@ -179,15 +222,8 @@ class StatusController:
     def _terminal_cwd(terminal) -> str:
         if terminal is None:
             return "/"
-        try:
-            uri = terminal.get_current_directory_uri()
-        except Exception:
-            return "/"
-        if not uri:
-            return "/"
-        from urllib.parse import unquote, urlparse
-
-        return unquote(urlparse(uri).path) or "/"
+        info = parse_directory_uri(terminal.get_current_directory_uri() or "")
+        return info.path if info and info.path else "/"
 
     def _sync_disk_path(self, terminal) -> None:
         """Report the filesystem of the shell's current directory."""
@@ -221,14 +257,15 @@ class StatusController:
                 # Processes/GPU/cores were not being sampled: fetch them now
                 # instead of waiting for the next 3 s tick.
                 self._poller.poke()
-        wanted = self._metrics_wanted()
+        wanted = self._metrics_wanted(self._signature_kind())
         if wanted and self._poller is None and self._signature is not None:
             self._start_poller(self._signature, self._session)
         elif not wanted and self._poller is not None:
             self._stop_poller()
 
     def _terminal_alive(self, terminal_id: int) -> bool:
-        return self.window.terminal_manager.registry.get_terminal_info(terminal_id) is not None
+        info = self.window.terminal_manager.registry.get_terminal_info(terminal_id)
+        return bool(info)
 
     def _forget_dead_terminals(self) -> None:
         self.monitor_panel.forget_terminals(self._terminal_alive)
@@ -236,15 +273,20 @@ class StatusController:
         for terminal_id in dead:
             del self._metrics_cache[terminal_id]
 
-    def _metrics_wanted(self) -> bool:
+    def _metrics_wanted(self, kind: str) -> bool:
+        """Remote hosts are only probed while the Monitor panel is open."""
+        if kind == "ssh":
+            return self._detail_wanted()
         return self.status_bar.get_visible() or self._detail_wanted()
 
-    def _start_poller(self, signature: _Signature, session: Optional[SessionItem]) -> None:
-        if getattr(self, "_shut_down", False):
+    def _start_poller(
+        self, signature: _Signature, session: Optional[SessionItem]
+    ) -> None:
+        if self._shut_down:
             # Panel toggles after shutdown (window closing) must not restart it.
             return
-        _terminal_id, kind, live, = signature
-        if not live or not self._metrics_wanted():
+        _terminal_id, kind, live = signature
+        if not live or not self._metrics_wanted(kind):
             if kind in ("ssh", "local") and not live:
                 self.monitor_panel.set_unavailable(_("Not connected"))
             return

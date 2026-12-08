@@ -2,8 +2,6 @@
 """Persistent history of recently opened sessions."""
 
 import json
-import os
-import tempfile
 import threading
 import time
 from dataclasses import asdict, dataclass
@@ -11,6 +9,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from ..utils.logger import get_logger
+from ..utils.security import atomic_json_write
 
 MAX_ENTRIES = 100
 VALID_KINDS = ("ssh", "local", "sftp")
@@ -67,21 +66,10 @@ class ConnectionHistory:
         return entries[:MAX_ENTRIES]
 
     def _save(self) -> None:
-        tmp_name = None
         try:
-            self._path.parent.mkdir(parents=True, exist_ok=True)
-            fd, tmp_name = tempfile.mkstemp(
-                dir=str(self._path.parent), prefix=".history-", suffix=".tmp"
-            )
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump([asdict(e) for e in self._entries], f, indent=2)
-            os.replace(tmp_name, self._path)
-            tmp_name = None
+            atomic_json_write(self._path, [asdict(e) for e in self._entries])
         except OSError as e:
             self.logger.error(f"Could not save connection history: {e}")
-        finally:
-            if tmp_name and os.path.exists(tmp_name):
-                os.unlink(tmp_name)
 
     def record(self, session_name: str, host: str, kind: str) -> None:
         with self._lock:
@@ -112,3 +100,14 @@ class ConnectionHistory:
         with self._lock:
             self._entries = []
             self._save()
+
+
+_shared_history: Optional[ConnectionHistory] = None
+
+
+def get_connection_history() -> ConnectionHistory:
+    """The one history all windows record to, so none overwrites another."""
+    global _shared_history
+    if _shared_history is None:
+        _shared_history = ConnectionHistory()
+    return _shared_history

@@ -238,30 +238,3 @@ def _read_os_release() -> Dict[str, str]:
         return {}
     return data
 
-
-def _version_tuple(version: str) -> tuple:
-    parts = []
-    for piece in version.split(".")[:2]:
-        digits = "".join(ch for ch in piece if ch.isdigit())
-        parts.append(int(digits) if digits else 0)
-    return tuple(parts + [0] * (2 - len(parts)))
-
-
-def is_ubuntu_at_least(major: int, minor: int) -> bool:
-    """True when the distro is Ubuntu and its version is >= major.minor."""
-    info = _read_os_release()
-    if info.get("ID", "").strip().lower() != "ubuntu":
-        return False
-    return _version_tuple(info.get("VERSION_ID", "")) >= (major, minor)
-
-
-def should_use_native_tooltips() -> bool:
-    """Use native GTK tooltips where the popover ones are unstable.
-
-    ASHYTERM_NATIVE_TOOLTIPS=1 forces them; Ubuntu 25.10+ uses them because of
-    popover flicker reported in the field.
-    """
-    env_value = os.environ.get("ASHYTERM_NATIVE_TOOLTIPS", "").strip().lower()
-    if env_value in {"1", "true", "yes", "on"}:
-        return True
-    return is_ubuntu_at_least(25, 10)

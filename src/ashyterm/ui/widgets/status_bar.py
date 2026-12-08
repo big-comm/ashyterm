@@ -54,7 +54,9 @@ class StatusBar(Gtk.Box):
         self._cpu_box, self._cpu_label = _item("utilities-system-monitor-symbolic")
         self._ram_box, self._ram_label = _item("memory-symbolic", bundled=True)
         self._disk_box, self._disk_label = _item("drive-harddisk-symbolic")
-        self._latency_box, self._latency_label = _item("network-wireless-signal-good-symbolic")
+        self._latency_box, self._latency_label = _item(
+            "network-wireless-signal-good-symbolic"
+        )
         for box in (
             self._os_box,
             self._cpu_box,
@@ -100,6 +102,7 @@ class StatusBar(Gtk.Box):
 
     def set_metrics(self, metrics: Optional["SystemMetrics"]) -> None:
         """Show the host metrics; ``None`` hides every metric item."""
+
         def put(box: Gtk.Box, label: Gtk.Label, text: Optional[str]) -> None:
             box.set_visible(bool(text))
             if text:

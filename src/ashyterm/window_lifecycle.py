@@ -11,7 +11,7 @@ gi.require_version("Vte", "3.91")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 from .ptyd.shell import kept_sessions
-from .data.connection_history import ConnectionHistory
+from .data.connection_history import get_connection_history
 from .sessions.models import LayoutItem, SessionFolder, SessionItem
 from .terminal.manager import TerminalManager
 from .ui.status_controller import StatusController
@@ -32,7 +32,7 @@ class WindowLifecycleMixin:
             weakref.WeakKeyDictionary()
         )
         self.command_manager_dialog = None
-        self.connection_history = ConnectionHistory()
+        self.connection_history = get_connection_history()
         self.status_controller = None
 
         self.current_search_terminal = None

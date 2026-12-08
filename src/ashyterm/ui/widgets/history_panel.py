@@ -77,7 +77,9 @@ class HistoryPanel(Gtk.Box):
         self.append(header)
 
         self._search = Gtk.SearchEntry(placeholder_text=_("Search history..."))
-        self._search.connect("search-changed", lambda *_a: self._listbox.invalidate_filter())
+        self._search.connect(
+            "search-changed", lambda *_a: self._listbox.invalidate_filter()
+        )
         self.append(self._search)
 
         self._listbox = Gtk.ListBox()

@@ -55,7 +55,11 @@ def _short_bytes(n: float) -> str:
     value = float(max(0.0, n))
     for unit in ("B", "K", "M", "G"):
         if value < 1024.0:
-            return f"{value:.0f}{unit}" if unit == "B" or value >= 100 else f"{value:.1f}{unit}"
+            return (
+                f"{value:.0f}{unit}"
+                if unit == "B" or value >= 100
+                else f"{value:.1f}{unit}"
+            )
         value /= 1024.0
     return f"{value:.1f}T"
 
@@ -169,7 +173,9 @@ class _MetricCard(_Card):
             self._chips.set_max_children_per_line(3)
         self.append(self._chips)
 
-    def add_chip(self, icon_name: Optional[str], bundled: Optional[bool] = None) -> _Chip:
+    def add_chip(
+        self, icon_name: Optional[str], bundled: Optional[bool] = None
+    ) -> _Chip:
         chip = _Chip(None if self._compact else icon_name, bundled)
         self._chips.append(chip)
         return chip
@@ -216,9 +222,17 @@ class _MetricCard(_Card):
             found, tx = area.get_style_context().lookup_color("ashy_metric_tx")
             if found:
                 rgb2 = (tx.red, tx.green, tx.blue)
-            self._draw_series(cr, second, width, height, top, rgb2, color.alpha, fill=False)
+            self._draw_series(
+                cr, second, width, height, top, rgb2, color.alpha, fill=False
+            )
         self._draw_series(
-            cr, first, width, height, top, (color.red, color.green, color.blue), color.alpha
+            cr,
+            first,
+            width,
+            height,
+            top,
+            (color.red, color.green, color.blue),
+            color.alpha,
         )
 
     @staticmethod
@@ -301,7 +315,9 @@ class _DisksCard(_Card):
         self._mounts: List[str] = []
         self._widgets: List[Tuple[Gtk.Label, Gtk.LevelBar, Gtk.Label, Gtk.Box]] = []
 
-    def update(self, disks, current_mount: str, size_text: Callable[[int], str]) -> None:
+    def update(
+        self, disks, current_mount: str, size_text: Callable[[int], str]
+    ) -> None:
         mounts = [d.mount for d in disks]
         if mounts != self._mounts:
             while (child := self._rows.get_first_child()) is not None:
@@ -369,7 +385,9 @@ class _ProcessesCard(_Card):
     def __init__(self, wide: bool):
         super().__init__(_("Processes"), "procs")
         box = Gtk.Box(
-            orientation=Gtk.Orientation.HORIZONTAL if wide else Gtk.Orientation.VERTICAL,
+            orientation=Gtk.Orientation.HORIZONTAL
+            if wide
+            else Gtk.Orientation.VERTICAL,
             spacing=14 if wide else 10,
             homogeneous=wide,
         )
@@ -519,7 +537,8 @@ class MonitorView(Gtk.Box):
         scrolled.set_child(content)
 
         self._status = Adw.StatusPage(
-            title=_("Monitor unavailable"), icon_name="utilities-system-monitor-symbolic"
+            title=_("Monitor unavailable"),
+            icon_name="utilities-system-monitor-symbolic",
         )
         self._status.set_vexpand(True)
 
@@ -725,7 +744,9 @@ class MonitorPanel(Gtk.Box):
         self._title_text = _("Monitor")
 
         header = Gtk.Box(spacing=6)
-        self._title = Gtk.Label(label=self._title_text, xalign=0, hexpand=True, ellipsize=3)
+        self._title = Gtk.Label(
+            label=self._title_text, xalign=0, hexpand=True, ellipsize=3
+        )
         self._title.add_css_class("ashy-monitor-title")
         header.append(self._title)
         self._expand = Gtk.Button(icon_name="view-fullscreen-symbolic")
