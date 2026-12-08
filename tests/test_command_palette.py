@@ -28,10 +28,10 @@ def titles(query: str) -> list:
 
 
 class CommandPaletteFilterTests(unittest.TestCase):
-    def test_every_word_must_match_title_or_subtitle(self):
+    def test_all_words_must_match(self):
         self.assertEqual(titles("prod deploy"), ["prod-api"])
 
-    def test_results_grouped_by_kind_with_title_prefix_first(self):
+    def test_grouped_by_kind_prefix_first(self):
         self.assertEqual(titles("prod"), ["prod-api", "web-prod"])
         self.assertEqual(titles("")[0:3], ["lab-db", "prod-api", "web-prod"])
         self.assertEqual(titles("")[-1], "Split Left/Right")
