@@ -773,6 +773,10 @@ class SettingsManager:
 
             self._app_css_provider.load_from_string(full_css)
 
+            from ..utils.tooltip_helper import get_tooltip_helper
+
+            get_tooltip_helper().update_colors(use_terminal_theme=True)
+
             # Force redraw if window provided
             if window:
                 window.queue_draw()

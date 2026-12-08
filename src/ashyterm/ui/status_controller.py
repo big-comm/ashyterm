@@ -135,22 +135,23 @@ class StatusController:
         name = session.name if session else ""
         self.monitor_panel.set_title(name)
 
-        if kind == "ssh":
-            if live:
-                self.status_bar.set_connection(self.status_bar.CONNECTED)
-            else:
-                self.status_bar.set_connection(self.status_bar.DISCONNECTED)
-        elif kind == "sftp":
-            self.status_bar.set_connection(
-                self.status_bar.CONNECTED if live else self.status_bar.DISCONNECTED,
-                _("SFTP connected") if live else _("Disconnected"),
-            )
-        elif kind == "local":
-            self.status_bar.set_connection(self.status_bar.LOCAL)
-        else:
-            self.status_bar.set_connection(self.status_bar.NONE)
+        self._show_connection_state(kind, live)
 
         self._start_poller(signature, session)
+
+    def _show_connection_state(self, kind: str, live: bool) -> None:
+        bar = self.status_bar
+        connected = bar.CONNECTED if live else bar.DISCONNECTED
+        if kind == "ssh":
+            bar.set_connection(connected)
+        elif kind == "sftp":
+            bar.set_connection(
+                connected, _("SFTP connected") if live else _("Disconnected")
+            )
+        elif kind == "local":
+            bar.set_connection(bar.LOCAL)
+        else:
+            bar.set_connection(bar.NONE)
 
     def _update_terminal_info(self, terminal, kind: str) -> None:
         if terminal is None:
@@ -231,9 +232,9 @@ class StatusController:
 
     def _forget_dead_terminals(self) -> None:
         self.monitor_panel.forget_terminals(self._terminal_alive)
-        for terminal_id in list(self._metrics_cache):
-            if not self._terminal_alive(terminal_id):
-                del self._metrics_cache[terminal_id]
+        dead = [tid for tid in self._metrics_cache if not self._terminal_alive(tid)]
+        for terminal_id in dead:
+            del self._metrics_cache[terminal_id]
 
     def _metrics_wanted(self) -> bool:
         return self.status_bar.get_visible() or self._detail_wanted()

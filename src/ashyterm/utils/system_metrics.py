@@ -562,6 +562,29 @@ def _local_gpu(nvidia_smi: str) -> Optional[GpuInfo]:
     return parse_gpu(out)
 
 
+def _disk_percent(path: str) -> Optional[float]:
+    """Used share of the filesystem holding ``path``, or None when unknown."""
+    try:
+        st = os.statvfs(path)
+    except OSError:
+        return None
+    used = (st.f_blocks - st.f_bfree) * st.f_frsize
+    usable = used + st.f_bavail * st.f_frsize
+    if usable <= 0:
+        return None
+    return max(0.0, min(100.0, used * 100.0 / usable))
+
+
+def _read_uptime_seconds() -> Optional[int]:
+    uptime_text = _read_text("/proc/uptime")
+    if not uptime_text:
+        return None
+    try:
+        return int(float(uptime_text.split()[0]))
+    except (ValueError, IndexError):
+        return None
+
+
 class LocalMetricsCollector:
     """Collects metrics of the machine the application is running on."""
 
@@ -637,25 +660,10 @@ class LocalMetricsCollector:
         mem_used, mem_total = _parse_meminfo(meminfo)
         swap_used, swap_total = _parse_swap(meminfo)
 
-        disk_percent: Optional[float] = None
         disk_path = self.disk_path if os.path.isdir(self.disk_path) else "/"
-        try:
-            st = os.statvfs(disk_path)
-            used = (st.f_blocks - st.f_bfree) * st.f_frsize
-            usable = used + st.f_bavail * st.f_frsize
-            if usable > 0:
-                disk_percent = max(0.0, min(100.0, used * 100.0 / usable))
-        except OSError:
-            pass
+        disk_percent = _disk_percent(disk_path)
         disk_mount = _mount_point(disk_path)
-
-        uptime: Optional[int] = None
-        uptime_text = _read_text("/proc/uptime")
-        if uptime_text:
-            try:
-                uptime = int(float(uptime_text.split()[0]))
-            except (ValueError, IndexError):
-                pass
+        uptime = _read_uptime_seconds()
 
         procs_total: Optional[int] = None
         top_cpu: Tuple[ProcInfo, ...] = ()
@@ -1025,7 +1033,7 @@ class RemoteMetricsCollector:
             )
 
         fields = _extract_fields(result.stdout)
-        metrics = _metrics_from_fields(fields)
+        metrics: SystemMetrics = _metrics_from_fields(fields)
         latency_ms = remote_latency_ms(fields, elapsed)
         self._sampled_once = True
         return replace(metrics, latency_ms=latency_ms)
@@ -1096,9 +1104,7 @@ class MetricsPoller:
             except Exception as exc:
                 message = str(exc) or type(exc).__name__
                 failures += 1
-                wait = min(self._interval * (2**failures), max_wait)
-                if not ever_sampled and failures <= _STARTUP_RETRY_ATTEMPTS:
-                    wait = min(wait, _STARTUP_RETRY_SECONDS)
+                wait = self._failure_wait(failures, ever_sampled, max_wait)
                 if message != last_error:
                     last_error = message
                     if not stop.is_set():
@@ -1114,6 +1120,13 @@ class MetricsPoller:
             self._wake.clear()
             if stop.is_set():
                 break
+
+    def _failure_wait(self, failures: int, ever_sampled: bool, max_wait: float) -> float:
+        """Exponential backoff; the first attempts retry quickly at startup."""
+        wait = min(self._interval * (2**failures), max_wait)
+        if not ever_sampled and failures <= _STARTUP_RETRY_ATTEMPTS:
+            wait = min(wait, _STARTUP_RETRY_SECONDS)
+        return wait
 
     @staticmethod
     def _deliver(callback: Callable, argument) -> None:

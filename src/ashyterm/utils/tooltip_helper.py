@@ -153,7 +153,7 @@ class TooltipHelper:
             # (theme/aurora) can leave ``contents`` transparent, which let the
             # tab strip show through the tooltip text.
             body = Gtk.Box()
-            body.add_css_class("zash-tooltip-body")
+            body.add_css_class("ashy-tooltip-body")
             body.append(self.label)
             self.popover.set_child(body)
 
@@ -191,32 +191,7 @@ class TooltipHelper:
         # default is a translucent black that lets the widgets below show through.
 
         if use_terminal_theme and self.settings_manager:
-            gtk_theme = self.settings_manager.get("gtk_theme", "")
-            if gtk_theme == "terminal":
-                scheme = self.settings_manager.get_color_scheme_data()
-                # Use headerbar_background for the actual tooltip color
-                bg_color = scheme.get(
-                    "headerbar_background", scheme.get("background", "#1e1e1e")
-                )
-                fg_color = scheme.get("foreground", "#ffffff")
-            else:
-                # For non-terminal themes, detect colors from GTK/Adwaita theme
-                try:
-                    style_manager = Adw.StyleManager.get_default()
-                    is_dark = style_manager.get_dark()
-                    if is_dark:
-                        # Dark theme colors (Adwaita dark)
-                        # Use darker base to compensate for _adjust_tooltip_background lightening
-                        bg_color = "#1a1a1a"
-                        fg_color = "#ffffff"
-                    else:
-                        # Light theme colors (Adwaita light)
-                        bg_color = "#fafafa"
-                        fg_color = "#2e2e2e"
-                except Exception:
-                    # Fallback to dark theme defaults
-                    bg_color = "#2a2a2a"
-                    fg_color = "#ffffff"
+            bg_color, fg_color = self._theme_colors()
 
         # Skip if no colors specified and not using terminal theme mode
         if not bg_color and not fg_color:
@@ -225,7 +200,7 @@ class TooltipHelper:
         tooltip_bg = self._adjust_tooltip_background(bg_color) if bg_color else None
 
         # One look for both paths: the shell (native tooltip window or popover
-        # contents) is invisible and .zash-tooltip-body paints the tooltip in
+        # contents) is invisible and .ashy-tooltip-body paints the tooltip in
         # the theme's header color with a brand-tinted edge.
         shell = (
             "tooltip.background"
@@ -237,7 +212,7 @@ class TooltipHelper:
             " padding: 0; margin: 0; }",
         ]
         body = [
-            "border: 1px solid alpha(@zash_brand, 0.55);",
+            "border: 1px solid alpha(@ashy_accent, 0.55);",
             "border-radius: 10px;",
             "background-image: none;",
         ]
@@ -247,18 +222,34 @@ class TooltipHelper:
             body.append(f"background-color: mix({bg_color}, {fg_color or tooltip_bg}, 0.08);")
         if fg_color:
             body.append(f"color: {fg_color};")
-        css_parts.append(f".zash-tooltip-body {{ {' '.join(body)} }}")
+        css_parts.append(f".ashy-tooltip-body {{ {' '.join(body)} }}")
         if fg_color:
-            css_parts.append(f".zash-tooltip-body label {{ color: {fg_color}; }}")
+            css_parts.append(f".ashy-tooltip-body label {{ color: {fg_color}; }}")
 
         css = "\n".join(css_parts)
 
-        # Get display - required for CSS provider operations
+        self._install_color_css(css)
+
+    def _theme_colors(self) -> tuple:
+        """Tooltip (background, foreground) for the current app theme."""
+        if self.settings_manager.get("gtk_theme", "") == "terminal":
+            scheme = self.settings_manager.get_color_scheme_data()
+            # The header bar color, so the tooltip reads as part of the chrome
+            return (
+                scheme.get("headerbar_background", scheme.get("background", "#1e1e1e")),
+                scheme.get("foreground", "#ffffff"),
+            )
+        try:
+            is_dark = Adw.StyleManager.get_default().get_dark()
+        except Exception:
+            return "#2a2a2a", "#ffffff"
+        return ("#1a1a1a", "#ffffff") if is_dark else ("#fafafa", "#2e2e2e")
+
+    def _install_color_css(self, css: str) -> None:
+        """Replace the tooltip color provider with one holding ``css``."""
         display = Gdk.Display.get_default()
         if not display:
             return
-
-        # Remove existing color provider if any
         if self._color_css_provider:
             try:
                 Gtk.StyleContext.remove_provider_for_display(
@@ -267,16 +258,12 @@ class TooltipHelper:
             except Exception:
                 pass
             self._color_css_provider = None
-
-        # Add new color provider with highest priority
         provider = Gtk.CssProvider()
         provider.load_from_data(css.encode("utf-8"))
         try:
-            # Use APPLICATION priority which is higher than USER
+            # APPLICATION priority is higher than USER
             Gtk.StyleContext.add_provider_for_display(
-                display,
-                provider,
-                Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 100,
+                display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 100
             )
             self._color_css_provider = provider
         except Exception:
@@ -448,15 +435,15 @@ class TooltipHelper:
 
     def _set_native_tooltip(self, widget: Gtk.Widget, text: str) -> None:
         """Native tooltip whose content is our own opaque, theme-colored widget."""
-        widget._zash_tooltip_text = text
+        widget._ashy_tooltip_text = text
         # Keep the plain text too (fallback when the custom content is not used).
         widget.set_tooltip_text(text)
-        if not getattr(widget, "_zash_tooltip_hooked", False):
-            widget._zash_tooltip_hooked = True
+        if not getattr(widget, "_ashy_tooltip_hooked", False):
+            widget._ashy_tooltip_hooked = True
             widget.connect("query-tooltip", self._on_query_tooltip)
 
     def _on_query_tooltip(self, widget, _x, _y, _keyboard, tooltip) -> bool:
-        text = getattr(widget, "_zash_tooltip_text", None)
+        text = getattr(widget, "_ashy_tooltip_text", None)
         if not text or not self.is_enabled():
             return False
         label = Gtk.Label(
@@ -469,7 +456,7 @@ class TooltipHelper:
             margin_bottom=7,
         )
         body = Gtk.Box()
-        body.add_css_class("zash-tooltip-body")
+        body.add_css_class("ashy-tooltip-body")
         body.append(label)
         tooltip.set_custom(body)
         return True
@@ -622,63 +609,45 @@ class TooltipHelper:
         self.show_timer_id = None
         return GLib.SOURCE_REMOVE
 
-    def _hide_tooltip(self, animate: bool = False):
-        """
-        Hide the tooltip popover.
-
-        Args:
-            animate: If True, wait for fade-out animation before cleanup.
-        """
-        if self._is_cleaning_up:
-            return
-
-        # On X11 with native tooltips, popover is None - nothing to do
-        if self.popover is None:
-            return
-
-        # Safe check for popover visibility - wrap in try/except
-        # to handle case where popover may have been destroyed
+    def _unparent_popover(self) -> None:
         try:
-            is_visible = self.popover.is_visible()
+            if self.popover.get_parent():
+                self.popover.unparent()
         except Exception:
-            is_visible = False
+            pass
 
-        if not is_visible:
-            # Still ensure unparenting even if not visible
-            try:
-                if self.popover.get_parent():
-                    self.popover.unparent()
-            except Exception:
-                pass
-            return
-
-        def do_cleanup():
-            if self._is_cleaning_up:
-                return GLib.SOURCE_REMOVE
-            if self.popover is None:
-                return GLib.SOURCE_REMOVE
+    def _popdown_and_unparent(self) -> bool:
+        if not self._is_cleaning_up and self.popover is not None:
             try:
                 self.popover.popdown()
             except Exception:
                 pass
-            try:
-                if self.popover.get_parent():
-                    self.popover.unparent()
-            except Exception:
-                pass
-            return GLib.SOURCE_REMOVE
+            self._unparent_popover()
+        return GLib.SOURCE_REMOVE
 
-        # Trigger fade-out animation by removing .visible class
+    def _hide_tooltip(self, animate: bool = False):
+        """Hide the tooltip popover; ``animate`` waits for the fade-out first."""
+        # Native tooltips (X11) have no popover
+        if self._is_cleaning_up or self.popover is None:
+            return
+        try:
+            is_visible = self.popover.is_visible()
+        except Exception:
+            is_visible = False
+        if not is_visible:
+            # Still ensure unparenting even if not visible
+            self._unparent_popover()
+            return
+
+        # Trigger the fade-out by removing .visible
         try:
             self.popover.remove_css_class("visible")
         except Exception:
             pass
-
         if animate:
-            # Wait for animation to finish before cleaning up
-            GLib.timeout_add(200, do_cleanup)
+            GLib.timeout_add(200, self._popdown_and_unparent)
         else:
-            do_cleanup()
+            self._popdown_and_unparent()
 
     def hide_all(self) -> None:
         """Hide the visible tooltip (dialogs call this before opening)."""

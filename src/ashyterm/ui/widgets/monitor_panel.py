@@ -46,6 +46,10 @@ def _ensure_css() -> None:
     _css_loaded = True
 
 
+def _waiting_text() -> str:
+    return _("Waiting for data...")
+
+
 def _short_bytes(n: float) -> str:
     """Compact size for narrow cards: 990B, 3.4K, 1.2M, 4.1G."""
     value = float(max(0.0, n))
@@ -526,7 +530,7 @@ class MonitorView(Gtk.Box):
         self.append(self._stack)
 
         self._cards = (self._cpu, self._ram, self._net, self._latency, self._gpu)
-        self.set_unavailable(_("Waiting for data..."))
+        self.set_unavailable(_waiting_text())
         self.use_terminal(None)
 
     def use_terminal(self, key) -> None:
@@ -537,7 +541,17 @@ class MonitorView(Gtk.Box):
     # -- updates ----------------------------------------------------------
 
     def set_metrics(self, m: "SystemMetrics") -> None:
-        from ...utils.system_metrics import format_bytes, format_uptime
+        self._update_system(m)
+        self._update_cpu(m)
+        self._update_memory(m)
+        self._update_network(m)
+        self._update_latency(m)
+        self._update_gpu(m)
+        self._update_lists(m)
+        self._stack.set_visible_child_name("metrics")
+
+    def _update_system(self, m: "SystemMetrics") -> None:
+        from ...utils.system_metrics import format_uptime
 
         rows: List[Tuple[str, str]] = []
         if m.kernel:
@@ -552,12 +566,16 @@ class MonitorView(Gtk.Box):
             rows.append((_("Load"), " · ".join(f"{v:.2f}" for v in m.load)))
         self._system.set_content(m.hostname or "", m.os_name or "", rows)
 
+    def _update_cpu(self, m: "SystemMetrics") -> None:
         cpu = m.cpu_percent
         self._cpu.update(cpu, level_percent=cpu, record=self._record)
         self._cpu_chip.set(f"{cpu:.0f}%" if cpu is not None else "--")
         _show(self._temp_chip, m.temp_c is not None)
         if m.temp_c is not None:
             self._temp_chip.set(f"{m.temp_c:.0f}°C")
+
+    def _update_memory(self, m: "SystemMetrics") -> None:
+        from ...utils.system_metrics import format_bytes
 
         mem = m.mem_percent
         has_swap = bool(m.swap_total) and m.swap_used is not None
@@ -579,9 +597,8 @@ class MonitorView(Gtk.Box):
             tooltip="\n".join(t for t in (mem_tip, swap_text) if t) or None,
             record=self._record,
         )
-        compact_text = not self._wide
         if mem is not None and m.mem_used is not None:
-            used = _short_bytes(m.mem_used) if compact_text else format_bytes(m.mem_used)
+            used = format_bytes(m.mem_used) if self._wide else _short_bytes(m.mem_used)
             self._ram_chip.set(f"{used} · {mem:.0f}%")
         else:
             self._ram_chip.set("--")
@@ -590,15 +607,22 @@ class MonitorView(Gtk.Box):
         if has_swap:
             self._swap_chip.set(swap_text)
 
-        if compact_text:
-            rate = lambda v: _short_bytes(v) if v is not None else "--"  # noqa: E731
-            self._rx_chip.set(f"↓{rate(m.net_rx_bps)}")
-            self._tx_chip.set(f"↑{rate(m.net_tx_bps)}")
+    def _update_network(self, m: "SystemMetrics") -> None:
+        from ...utils.system_metrics import format_bytes
+
+        def full(v):
+            return f"{format_bytes(int(v))}/s" if v is not None else "--"
+
+        if self._wide:
+            self._rx_chip.set(full(m.net_rx_bps))
+            self._tx_chip.set(full(m.net_tx_bps))
         else:
-            rate = lambda v: f"{format_bytes(int(v))}/s" if v is not None else "--"  # noqa: E731
-            self._rx_chip.set(rate(m.net_rx_bps))
-            self._tx_chip.set(rate(m.net_tx_bps))
-        full = lambda v: f"{format_bytes(int(v))}/s" if v is not None else "--"  # noqa: E731
+
+            def short(v):
+                return _short_bytes(v) if v is not None else "--"
+
+            self._rx_chip.set(f"↓{short(m.net_rx_bps)}")
+            self._tx_chip.set(f"↑{short(m.net_tx_bps)}")
         self._net.update(
             m.net_rx_bps,
             m.net_tx_bps,
@@ -606,34 +630,41 @@ class MonitorView(Gtk.Box):
             record=self._record,
         )
 
+    def _update_latency(self, m: "SystemMetrics") -> None:
         has_latency = m.latency_ms is not None
         _show(self._latency, has_latency)
         if has_latency:
             self._latency.update(m.latency_ms, record=self._record)
             self._lat_chip.set(f"{m.latency_ms:.0f} ms")
 
+    def _update_gpu(self, m: "SystemMetrics") -> None:
+        from ...utils.system_metrics import format_bytes
+
         gpu = m.gpu
         _show(self._gpu, gpu is not None)
-        if gpu is not None:
-            gpu_tip = gpu.name
-            if gpu.mem_used is not None:
-                gpu_tip += f"\n{format_bytes(gpu.mem_used)}"
-                if gpu.mem_total:
-                    gpu_tip += f" / {format_bytes(gpu.mem_total)}"
-            self._gpu.update(
-                gpu.util, level_percent=gpu.util, tooltip=gpu_tip, record=self._record
-            )
-            self._gpu_chip.set(f"{gpu.util:.0f}%" if gpu.util is not None else "--")
-            _show(self._gpu_mem_chip, gpu.mem_used is not None and self._wide)
-            if gpu.mem_used is not None:
-                self._gpu_mem_chip.set(format_bytes(gpu.mem_used))
-            _show(self._gpu_temp_chip, gpu.temp is not None)
-            if gpu.temp is not None:
-                self._gpu_temp_chip.set(f"{gpu.temp:.0f}°C")
+        if gpu is None:
+            return
+        gpu_tip = gpu.name
+        if gpu.mem_used is not None:
+            gpu_tip += f"\n{format_bytes(gpu.mem_used)}"
+            if gpu.mem_total:
+                gpu_tip += f" / {format_bytes(gpu.mem_total)}"
+        self._gpu.update(
+            gpu.util, level_percent=gpu.util, tooltip=gpu_tip, record=self._record
+        )
+        self._gpu_chip.set(f"{gpu.util:.0f}%" if gpu.util is not None else "--")
+        _show(self._gpu_mem_chip, gpu.mem_used is not None and self._wide)
+        if gpu.mem_used is not None:
+            self._gpu_mem_chip.set(format_bytes(gpu.mem_used))
+        _show(self._gpu_temp_chip, gpu.temp is not None)
+        if gpu.temp is not None:
+            self._gpu_temp_chip.set(f"{gpu.temp:.0f}°C")
 
-        disks = m.disks
-        _show(self._disks, bool(disks))
-        self._disks.update(disks, m.disk_mount, format_bytes)
+    def _update_lists(self, m: "SystemMetrics") -> None:
+        from ...utils.system_metrics import format_bytes
+
+        _show(self._disks, bool(m.disks))
+        self._disks.update(m.disks, m.disk_mount, format_bytes)
 
         has_procs = bool(m.top_cpu or m.top_mem)
         _show(self._procs, has_procs)
@@ -642,7 +673,6 @@ class MonitorView(Gtk.Box):
         if self._wide:
             _show(self._cores, bool(m.core_percents))
             self._cores.update(m.core_percents)
-        self._stack.set_visible_child_name("metrics")
 
     def set_unavailable(self, reason: str) -> None:
         self._status.set_description(reason)
@@ -650,7 +680,7 @@ class MonitorView(Gtk.Box):
 
     def clear(self) -> None:
         """Show the placeholder; chart history is kept (see ``_History``)."""
-        self.set_unavailable(_("Waiting for data..."))
+        self.set_unavailable(_waiting_text())
 
 
 class MonitorWindow(Adw.Window):
@@ -691,7 +721,7 @@ class MonitorPanel(Gtk.Box):
         self.on_detail_changed: Optional[Callable[[], None]] = None
         self._window: Optional[MonitorWindow] = None
         self._last_metrics: Optional["SystemMetrics"] = None
-        self._last_reason: Optional[str] = _("Waiting for data...")
+        self._last_reason: Optional[str] = _waiting_text()
         self._title_text = _("Monitor")
 
         header = Gtk.Box(spacing=6)
@@ -776,6 +806,6 @@ class MonitorPanel(Gtk.Box):
                 self._history.forget(key)
 
     def clear(self) -> None:
-        self._last_metrics, self._last_reason = None, _("Waiting for data...")
+        self._last_metrics, self._last_reason = None, _waiting_text()
         for view in self._views():
             view.clear()
