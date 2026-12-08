@@ -176,7 +176,7 @@ class WindowUIBuilder:
         """Applies application-wide CSS for various custom widgets."""
         self._load_css("window.css")
         self._load_css("components.css")
-        self._load_css("rail.css")
+        self._load_css("chrome.gtkcss")
 
         # Deferred: not needed for initial window render
         def load_deferred_styles():

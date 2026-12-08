@@ -25,7 +25,7 @@ from ..dialogs.base_dialog import close_on_escape
 if TYPE_CHECKING:
     from ...utils.system_metrics import SystemMetrics
 
-_CSS_FILE = Path(__file__).parent.parent.parent / "data" / "styles" / "panels.css"
+_CSS_FILE = Path(__file__).parent.parent.parent / "data" / "styles" / "panels.gtkcss"
 _css_loaded = False
 HISTORY_LEN = 60
 PROCESS_ROWS = 5

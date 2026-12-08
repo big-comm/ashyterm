@@ -1,3 +1,95 @@
+/* GTK4/libadwaita stylesheet for the activity rail, header, sessions panel,
+   tab strip, status bar and tooltips. Loaded after window.css/components.css
+   so these rules override them. Not web CSS: the .gtkcss extension keeps
+   web-CSS linters away from GTK-only syntax (@define-color, headerbar,
+   currentColor, mix()). */
+
+/* Accent for header/rail/dialog highlights; the terminal theme overrides it
+   with the color scheme's accent (ThemeEngine._get_chrome_css) */
+@define-color ashy_accent @accent_bg_color;
+
+/* ---- Header bar --------------------------------------------------------- */
+
+headerbar.main-header-bar {
+    min-height: 40px;
+    border-bottom: 1px solid alpha(@ashy_accent, 0.35);
+}
+
+headerbar.main-header-bar button {
+    border-radius: 10px;
+}
+
+headerbar.main-header-bar togglebutton:checked {
+    background: alpha(@ashy_accent, 0.35);
+}
+
+headerbar.main-header-bar:backdrop > windowhandle {
+    filter: opacity(0.9);
+}
+
+/* Secondary text stays readable on every scheme */
+headerbar.main-header-bar .subtitle {
+    opacity: 0.8;
+}
+
+/* ---- Sessions panel ----------------------------------------------------- */
+
+/* Width comes from the split view */
+.sidebar-container {
+    min-width: 0;
+}
+
+.sidebar-toolbar button {
+    min-width: 28px;
+    min-height: 28px;
+    padding: 4px;
+    margin: 0;
+}
+
+.sidebar-search entry {
+    border-radius: 12px;
+    min-height: 34px;
+    border: 1px solid alpha(currentColor, 0.10);
+    background: alpha(currentColor, 0.04);
+}
+
+.sidebar-search placeholder {
+    opacity: 0.8;
+}
+
+.sidebar-session-tree row {
+    padding: 0;
+    border-radius: 10px;
+    background: transparent;
+}
+
+.sidebar-session-tree row:hover {
+    background-color: alpha(currentColor, 0.05);
+}
+
+.sidebar-session-tree row:selected {
+    background: alpha(@ashy_accent, 0.16);
+    box-shadow: inset 0 0 0 1px alpha(@ashy_accent, 0.75);
+}
+
+/* ---- Tooltips ----------------------------------------------------------- */
+
+/* The popover shell is invisible; .ashy-tooltip-body paints the tooltip
+   (the theme colors are applied by TooltipHelper.update_colors). */
+popover.tooltip-popover>contents {
+    background: none;
+    border: none;
+    box-shadow: none;
+    padding: 0;
+}
+
+.ashy-tooltip-body {
+    background-color: @popover_bg_color;
+    color: @popover_fg_color;
+    border: 1px solid alpha(currentColor, 0.25);
+    border-radius: 10px;
+}
+
 /* Activity rail (left icon column) */
 
 

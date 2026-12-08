@@ -15,7 +15,7 @@ from ...data.connection_history import ConnectionHistory, HistoryEntry
 from ...utils.icons import icon_button, icon_image
 from ...utils.translation_utils import _
 
-_CSS_FILE = Path(__file__).parent.parent.parent / "data" / "styles" / "panels.css"
+_CSS_FILE = Path(__file__).parent.parent.parent / "data" / "styles" / "panels.gtkcss"
 _css_loaded = False
 
 _KIND_ICONS = {
