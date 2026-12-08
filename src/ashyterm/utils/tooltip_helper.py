@@ -124,6 +124,38 @@ popover.custom-tooltip-static label {
         # Monitor the widget's window for focus changes
         self._setup_window_focus_tracking(widget)
 
+    def add_tooltip_with_shortcut(
+        self, widget: Gtk.Widget, tooltip_text: str, action_name: str
+    ) -> None:
+        """Tooltip that also shows the current shortcut of ``action_name``.
+
+        The shortcut is looked up each time the tooltip is shown, so a changed
+        shortcut is reflected without rebuilding the widget.
+        """
+        self.add_tooltip(widget, tooltip_text)
+        widget._custom_tooltip_base_text = tooltip_text
+        widget._custom_tooltip_action = action_name
+
+    @staticmethod
+    def _text_with_shortcut(widget: Gtk.Widget) -> Optional[str]:
+        text = getattr(widget, "_custom_tooltip_text", None)
+        action = getattr(widget, "_custom_tooltip_action", None)
+        root = widget.get_root()
+        app = root.get_application() if isinstance(root, Gtk.Window) else None
+        if not text or not action or app is None:
+            return text
+        accels = []
+        for prefix in ("win", "app"):
+            accels = app.get_accels_for_action(f"{prefix}.{action}")
+            if accels:
+                break
+        if not accels:
+            return text
+        from ..helpers import accelerator_to_label
+
+        base = getattr(widget, "_custom_tooltip_base_text", text)
+        return f"{base} ({accelerator_to_label(accels[0])})"
+
     def _setup_window_focus_tracking(self, widget: Gtk.Widget) -> None:
         """Setup focus tracking on the widget's root window."""
 
@@ -268,7 +300,7 @@ popover.custom-tooltip-static label {
         self._ensure_colors_initialized()
 
         try:
-            text = getattr(self.active_widget, "_custom_tooltip_text", None)
+            text = self._text_with_shortcut(self.active_widget)
             if not text:
                 return GLib.SOURCE_REMOVE
 

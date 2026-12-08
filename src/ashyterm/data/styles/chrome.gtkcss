@@ -1,0 +1,171 @@
+/* GTK4/libadwaita stylesheet for the activity rail, header, sessions panel,
+   and tab strip. Loaded after window.css/components.css
+   so these rules override them. Not web CSS: the .gtkcss extension keeps
+   web-CSS linters away from GTK-only syntax (@define-color, headerbar,
+   currentColor, mix()). */
+
+/* ---- Header bar --------------------------------------------------------- */
+
+headerbar.main-header-bar {
+    min-height: 40px;
+    border-bottom: 1px solid alpha(@ashy_accent, 0.35);
+}
+
+headerbar.main-header-bar button {
+    border-radius: 10px;
+}
+
+headerbar.main-header-bar togglebutton:checked {
+    background: alpha(@ashy_accent, 0.35);
+}
+
+headerbar.main-header-bar:backdrop > windowhandle {
+    filter: opacity(0.9);
+}
+
+/* Secondary text stays readable on every scheme */
+headerbar.main-header-bar .subtitle {
+    opacity: 0.8;
+}
+
+/* ---- Sessions panel ----------------------------------------------------- */
+
+/* Width comes from the split view */
+.sidebar-container {
+    min-width: 0;
+}
+
+.sidebar-toolbar button {
+    min-width: 28px;
+    min-height: 28px;
+    padding: 4px;
+    margin: 0;
+}
+
+.sidebar-search entry {
+    border-radius: 12px;
+    min-height: 34px;
+    border: 1px solid alpha(currentColor, 0.10);
+    background: alpha(currentColor, 0.04);
+}
+
+.sidebar-search placeholder {
+    opacity: 0.8;
+}
+
+.sidebar-session-tree row {
+    padding: 0;
+    border-radius: 10px;
+    background: transparent;
+}
+
+.sidebar-session-tree row:hover {
+    background-color: alpha(currentColor, 0.05);
+}
+
+.sidebar-session-tree row:selected {
+    background: alpha(@ashy_accent, 0.16);
+    box-shadow: inset 0 0 0 1px alpha(@ashy_accent, 0.75);
+}
+
+/* Activity rail (left icon column) */
+
+
+.ashy-rail {
+    min-width: 68px;
+    padding: 10px 6px;
+    border-right: 1px solid alpha(currentColor, 0.08);
+    background: mix(@window_bg_color, @ashy_accent, 0.06);
+}
+
+.ashy-rail-item {
+    min-height: 0;
+    min-width: 0;
+    padding: 8px 2px;
+    border-radius: 12px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: alpha(currentColor, 0.72);
+    transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.ashy-rail-item:hover {
+    background: alpha(currentColor, 0.07);
+    color: inherit;
+}
+
+.ashy-rail-item:checked {
+    background: alpha(@ashy_accent, 0.20);
+    border-color: alpha(@ashy_accent, 0.55);
+    color: inherit;
+}
+
+.ashy-rail-label {
+    font-size: 0.72em;
+    font-weight: 500;
+}
+
+
+@define-color ashy_success #2ec27e;
+@define-color ashy_idle #8a8f98;
+
+/* Tab strip (below the header bar) */
+.ashy-tabstrip {
+    padding: 8px 8px 0 8px;
+}
+
+.ashy-tabstrip .scrolled-tab-bar {
+    background: transparent;
+}
+
+.ashy-tabstrip .ashy-new-tab {
+    min-width: 30px;
+    min-height: 30px;
+    padding: 0;
+    border-radius: 10px;
+    border: 1px solid alpha(currentColor, 0.10);
+    background: alpha(currentColor, 0.04);
+}
+
+/* Sessions panel pin */
+.sidebar-pin-button:checked {
+    background-color: alpha(@ashy_accent, 0.35);
+}
+
+/* Session cards (sessions panel rows) */
+.session-tree-label { font-size: 0.86em; }
+
+.session-card { padding: 4px 6px 4px 8px; }
+
+.session-card-icon {
+    min-width: 26px;
+    min-height: 26px;
+    border-radius: 8px;
+    background: alpha(@ashy_accent, 0.16);
+    color: @ashy_accent;
+}
+
+.session-status-dot {
+    min-width: 8px;
+    min-height: 8px;
+    border-radius: 999px;
+    background: @ashy_idle;
+}
+
+.session-status-dot.connected {
+    background: @ashy_success;
+    box-shadow: 0 0 6px alpha(@ashy_success, 0.7);
+}
+
+.session-card-kebab {
+    min-width: 26px;
+    min-height: 26px;
+    padding: 0;
+    border-radius: 8px;
+    opacity: 0;
+}
+
+.sidebar-session-tree row:hover .session-card-kebab,
+.sidebar-session-tree row:selected .session-card-kebab {
+    opacity: 0.8;
+}

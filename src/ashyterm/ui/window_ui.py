@@ -15,6 +15,7 @@ from ..utils.tooltip_helper import get_tooltip_helper
 from ..utils.translation_utils import _
 from ..utils.accessibility import set_label as a11y_label
 from . import command_toolbar as _cmd_toolbar
+from .activity_rail_controller import ActivityRailController
 from .header_bar_builder import build_header_bar as _build_header_bar
 from .sidebar_builder import build_sidebar as _build_sidebar
 
@@ -104,7 +105,7 @@ class WindowUIBuilder:
         self.header_bar = None
         self.flap = None
         self.sidebar_box = None
-        self.sidebar_popover = None
+        self.pin_sidebar_button = None
         self.sidebar_content_stack = None
         self.inline_context_menu_box = None
         self.toggle_sidebar_button = None
@@ -138,6 +139,9 @@ class WindowUIBuilder:
         self.menu_button = None
         self.new_tab_button = None
         self.ai_assistant_button = None
+        self.rail_controller = None
+        self.sidebar_pages = None
+        self.tab_strip = None
         self.ai_chat_panel: Any = None
         self.ai_paned = None
         self.command_toolbar = None  # Toolbar for pinned commands
@@ -166,7 +170,7 @@ class WindowUIBuilder:
         """Applies application-wide CSS for various custom widgets."""
         self._load_css("window.css")
         self._load_css("components.css")
-        self._load_css("theme.gtkcss")
+        self._load_css("chrome.gtkcss")
 
         # Deferred: not needed for initial window render
         def load_deferred_styles():
@@ -259,24 +263,27 @@ class WindowUIBuilder:
         main_box.append(self.command_toolbar)
 
         # Create the main content area (OverlaySplitView)
+        # Sessions panel: docked when pinned, overlay when the pin is released.
         self.flap = Adw.OverlaySplitView()
+        self.flap.set_sidebar_position(Gtk.PackType.START)
+        self.flap.set_enable_show_gesture(False)
+        self.flap.set_enable_hide_gesture(False)
+        self.flap.set_sidebar_width_unit(Adw.LengthUnit.PX)
+        self.flap.set_min_sidebar_width(260)
+        self.flap.set_max_sidebar_width(340)
         self.sidebar_box = self._create_sidebar()
         self.flap.set_sidebar(self.sidebar_box)
-
-        self.sidebar_popover = Gtk.Popover(
-            position=Gtk.PositionType.BOTTOM, has_arrow=True, autohide=True
-        )
-        self.sidebar_popover.add_css_class("ashyterm-popover")
-        self.sidebar_popover.add_css_class(
-            "sidebar-popover"
-        )  # Specific class for sidebar
-        self.sidebar_popover.set_size_request(200, 800)
 
         content_area = self._create_content_area()
         self.flap.set_content(content_area)
 
-        # Add the OverlaySplitView as the main content of the window
-        main_box.append(self.flap)
+        # Activity rail on the left edge, sidebar + content to its right
+        body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, vexpand=True)
+        self.rail_controller = ActivityRailController(self)
+        body.append(self.rail_controller.rail)
+        self.flap.set_hexpand(True)
+        body.append(self.flap)
+        main_box.append(body)
         return main_box
 
     def _create_header_bar(self) -> Adw.HeaderBar:
@@ -291,14 +298,16 @@ class WindowUIBuilder:
             return
 
         # Remove all buttons from header_bar
+        rail_toggle = self.rail_controller.toggle_button
         buttons = [
+            rail_toggle,
             self.toggle_sidebar_button,
             self.file_manager_button,
             self.command_manager_button,
+            self.broadcast_button,
             self.search_button,
             self.cleanup_button,
             self.menu_button,
-            self.new_tab_button,
         ]
         for btn in buttons:
             if btn and btn.get_parent() is not None:
@@ -322,22 +331,24 @@ class WindowUIBuilder:
             for btn in buttons:
                 btn.add_css_class("flipped-icon")
             # Swap sides
+            self.header_bar.pack_end(rail_toggle)
             self.header_bar.pack_end(self.toggle_sidebar_button)
             self.header_bar.pack_end(self.file_manager_button)
             self.header_bar.pack_end(self.command_manager_button)
+            self.header_bar.pack_end(self.broadcast_button)
             self.header_bar.pack_end(self.search_button)
             self.header_bar.pack_end(self.cleanup_button)
             self.header_bar.pack_start(self.menu_button)
-            self.header_bar.pack_start(self.new_tab_button)
         else:
             # Normal packing
+            self.header_bar.pack_start(rail_toggle)
             self.header_bar.pack_start(self.toggle_sidebar_button)
             self.header_bar.pack_start(self.file_manager_button)
             self.header_bar.pack_start(self.command_manager_button)
+            self.header_bar.pack_start(self.broadcast_button)
             self.header_bar.pack_start(self.search_button)
             self.header_bar.pack_start(self.cleanup_button)
             self.header_bar.pack_end(self.menu_button)
-            self.header_bar.pack_end(self.new_tab_button)
 
     def _create_command_toolbar(self) -> Gtk.WindowHandle:
         """Create the toolbar for pinned command buttons.
@@ -462,7 +473,10 @@ class WindowUIBuilder:
         self.ai_chat_panel = None
         self._ai_panel_visible = False
 
-        return self.ai_paned
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        content.append(self.tab_strip)
+        content.append(self.ai_paned)
+        return content
 
     def _setup_lazy_menu_popover(self) -> None:
         """Build the main menu lazily, right before its first popup.
@@ -579,7 +593,9 @@ class WindowUIBuilder:
 
     def update_ai_button_visibility(self) -> None:
         """Update AI button visibility based on settings."""
-        if self.ai_assistant_button:
+        if self.rail_controller is not None:
+            self.rail_controller.update_ai_visibility()
+        elif self.ai_assistant_button:
             enabled = self.settings_manager.get("ai_assistant_enabled", False)
             self.ai_assistant_button.set_visible(enabled)
 

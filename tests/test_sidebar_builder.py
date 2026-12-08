@@ -16,6 +16,7 @@ def _stub_builder() -> SimpleNamespace:
     session_tree = MagicMock()
     # Real Gtk widget since scrolled.set_child rejects MagicMock.
     session_tree.get_widget = MagicMock(return_value=Gtk.Box())
+    session_tree.filter_model.get_n_items = MagicMock(return_value=1)
     return SimpleNamespace(
         tooltip_helper=MagicMock(),
         session_tree=session_tree,
@@ -29,6 +30,8 @@ def _stub_builder() -> SimpleNamespace:
         sidebar_main_stack=None,
         sidebar_content_stack=None,
         inline_context_menu_box=None,
+        sidebar_pages=None,
+        pin_sidebar_button=None,
     )
 
 
@@ -58,8 +61,8 @@ class TestBuildSidebar:
         builder = _stub_builder()
         build_sidebar(builder)
 
-        # Five action buttons each get a tooltip via tooltip_helper.
-        assert builder.tooltip_helper.add_tooltip.call_count == 5
+        # Five action buttons plus the pin toggle each get a tooltip.
+        assert builder.tooltip_helper.add_tooltip.call_count == 6
 
     def test_remove_button_gets_destructive_class(self):
         builder = _stub_builder()
