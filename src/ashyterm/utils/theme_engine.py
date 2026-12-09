@@ -11,10 +11,19 @@ class ThemeEngine:
     """Generates CSS for the application based on color scheme parameters."""
 
     @staticmethod
+    def _luminance(color: str) -> float:
+        """Perceptual luminance (YIQ) of ``#rrggbb``, 0.0 (black) to 1.0 (white)."""
+        r, g, b = (int(color[i : i + 2], 16) / 255 for i in (1, 3, 5))
+        return 0.299 * r + 0.587 * g + 0.114 * b
+
+    @staticmethod
     def _mix_hex(base: str, tint: str, amount: float) -> str:
         """``base`` with ``amount`` (0-1) of ``tint`` mixed in, as ``#rrggbb``."""
         channels = (
-            round(int(base[i : i + 2], 16) * (1 - amount) + int(tint[i : i + 2], 16) * amount)
+            round(
+                int(base[i : i + 2], 16) * (1 - amount)
+                + int(tint[i : i + 2], 16) * amount
+            )
             for i in (1, 3, 5)
         )
         return "#" + "".join(f"{c:02x}" for c in channels)
@@ -29,10 +38,7 @@ class ThemeEngine:
         header_bg_color = scheme.get("headerbar_background", bg_color)
 
         # Calculate luminance for theme detection
-        r = int(bg_color[1:3], 16) / 255
-        g = int(bg_color[3:5], 16) / 255
-        b = int(bg_color[5:7], 16) / 255
-        luminance = 0.299 * r + 0.587 * g + 0.114 * b
+        luminance = ThemeEngine._luminance(bg_color)
         is_dark_theme = luminance < 0.5
 
         # Interface surfaces take a hint of the scheme's accent, so neutral
@@ -200,8 +206,7 @@ class ThemeEngine:
     @staticmethod
     def _is_light(color: str) -> bool:
         """True when black text reads better than white on ``color``."""
-        r, g, b = (int(color[i : i + 2], 16) / 255 for i in (1, 3, 5))
-        return 0.299 * r + 0.587 * g + 0.114 * b > 0.55
+        return ThemeEngine._luminance(color) > 0.55
 
     @staticmethod
     def _get_chrome_css(params: Dict[str, Any], gtk_theme_name: str) -> str:

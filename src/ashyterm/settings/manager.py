@@ -579,12 +579,11 @@ class SettingsManager:
             )
             del window._sidebar_transparency_provider
 
-        # Always apply sidebar foreground color from color scheme.
-        # Sidebar popover doesn't inherit VTE terminal colors, so we must
-        # explicitly set the foreground to match the user's color scheme.
+        # Sidebar popover text follows the system theme; its background comes
+        # from ThemeEngine (see _get_chrome_css), so only transparency and the
+        # foreground are handled here.
         sidebar_css_parts = []
         if user_transparency > 0:
-            # The panel's own color comes from ThemeEngine's chrome rules
             sidebar_css_parts.append(
                 ".sidebar-toolbar { background-color: transparent; }"
             )
