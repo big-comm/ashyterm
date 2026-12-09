@@ -1334,8 +1334,8 @@ class TestTokenEnhancement:
     def test_command_after_prefix_sudo(self, handler):
         from pygments.token import Token
 
-        handler._input_highlight_buffer = "sudo apt"
-        result = handler._enhance_token_type(Token.Text, "apt")
+        handler._input_highlight_buffer = "sudo ls"
+        result = handler._enhance_token_type(Token.Text, "ls")
         assert result == Token.Name.Function
 
     def test_is_command_position_first_word(self, handler):
