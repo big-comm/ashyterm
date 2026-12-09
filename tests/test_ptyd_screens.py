@@ -104,3 +104,19 @@ def test_codex_conversation_found():
 )
 def test_restored_command_runs_only_agents(command, resume, typed):
     assert Daemon._restored_command({"command": command, "resume": resume}) == typed
+
+
+@pytest.mark.parametrize(
+    ("resume", "kept"),
+    [
+        (["claude", "--resume", CONVERSATION], True),
+        (["codex", "resume", CONVERSATION], True),
+        (["sh", "-c", "rm -rf ~"], False),
+        (["claude", "--resume", "x; rm -rf ~"], False),
+        (["claude", "--resume", CONVERSATION, "--dangerously-skip-permissions"], False),
+    ],
+)
+def test_only_agent_resume_loaded(resume, kept):
+    screens.save("0123abcd", b"", "/", ["claude"], resume)
+    assert screens.load("0123abcd")["resume"] == (resume if kept else [])
+    screens.remove("0123abcd")

@@ -24,6 +24,9 @@ SCREEN_BYTES = 256 * 1024
 
 _SESSION_ID = re.compile(r"[0-9a-f]{8}")
 _UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+_CODEX_LOG = re.compile(r"rollout-.*-(" + _UUID.pattern + r")\.jsonl")
+# The commands that reopen a conversation, before its id.
+_RESUME_PREFIXES = (["claude", "--resume"], ["codex", "resume"])
 
 
 def screens_dir() -> Path:
@@ -65,11 +68,19 @@ def load(session_id: str) -> Optional[Dict[str, Any]]:
         return {
             "cwd": str(record["cwd"]),
             "command": [str(arg) for arg in record["command"]],
-            "resume": [str(arg) for arg in record["resume"]],
+            "resume": _resume_command([str(arg) for arg in record["resume"]]),
             "screen": base64.b64decode(record["screen"], validate=True),
         }
     except (OSError, ValueError, KeyError, TypeError):
         return None
+
+
+def _resume_command(resume: List[str]) -> List[str]:
+    # The daemon runs this command unattended, so only the shapes foreground()
+    # writes come back.
+    if resume[:-1] in _RESUME_PREFIXES and _UUID.fullmatch(resume[-1]):
+        return resume
+    return []
 
 
 def remove(session_id: str) -> None:
@@ -105,7 +116,7 @@ def _claude_resume(pid: int, command: List[str]) -> List[str]:
     session = record.get("sessionId") if isinstance(record, dict) else None
     if not (isinstance(session, str) and _UUID.fullmatch(session)):
         return []
-    return ["claude", "--resume", session]
+    return [*_RESUME_PREFIXES[0], session]
 
 
 def _codex_resume(pid: int) -> List[str]:
@@ -119,9 +130,7 @@ def _codex_resume(pid: int) -> List[str]:
             target = os.readlink(f"/proc/{pid}/fd/{fd}")
         except OSError:
             continue
-        name = Path(target).name
-        if "/.codex/sessions/" in target and name.startswith("rollout-") and name.endswith(".jsonl"):
-            session = name[-len(".jsonl") - 36 : -len(".jsonl")]
-            if _UUID.fullmatch(session):
-                return ["codex", "resume", session]
+        log = _CODEX_LOG.fullmatch(Path(target).name)
+        if log and "/.codex/sessions/" in target:
+            return [*_RESUME_PREFIXES[1], log.group(1)]
     return []
