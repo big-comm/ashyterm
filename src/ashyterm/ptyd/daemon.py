@@ -316,23 +316,26 @@ class Daemon:
     def _loop(self) -> None:
         while not self._should_exit():
             for key, mask in self.selector.select(timeout=self._timeout()):
-                role, item = key.data
-                if role == "listen":
-                    self._accept()
-                elif role == "request":
-                    self._read_request(key.fileobj)
-                elif role == "pty":
-                    self._read_pty(item)
-                elif mask & selectors.EVENT_READ:
-                    self._read_client(*item)
-                if role == "client" and mask & selectors.EVENT_WRITE:
-                    self._flush(*item)
-            for session in list(self.sessions.values()):
+                self._dispatch(key, mask)
+            for session in self.sessions.values():
                 if session.typeahead:
                     session.type_when_prompted()
             self._save_screens()
             if self.upgrading:
                 self._upgrade()
+
+    def _dispatch(self, key: selectors.SelectorKey, mask: int) -> None:
+        role, item = key.data
+        if role == "listen":
+            self._accept()
+        elif role == "request":
+            self._read_request(key.fileobj)
+        elif role == "pty":
+            self._read_pty(item)
+        elif mask & selectors.EVENT_READ:
+            self._read_client(*item)
+        if role == "client" and mask & selectors.EVENT_WRITE:
+            self._flush(*item)
 
     def _should_exit(self) -> bool:
         if self.sessions or self.pending:
@@ -463,17 +466,7 @@ class Daemon:
         # /proc), over the directory the tab last reported.
         kept_cwd = (restored or {}).get("cwd")
         cwd = kept_cwd if kept_cwd and os.path.isdir(kept_cwd) else request.get("cwd") or str(Path.home())
-        screen = b""
-        if restored:
-            note = "".join(ch for ch in str(request.get("restore_note") or "") if ch.isprintable())
-            # A resumed agent redraws its conversation itself; its old frames,
-            # drawn by relative cursor moves, would come back scrambled.
-            screen = b"" if restored["resume"] else restored["screen"]
-            # Leaving the alternate screen also moves the cursor back, so only
-            # a program that was still on it (an editor, a pager) gets it.
-            if screen.rfind(ALTERNATE_SCREEN_ON) > screen.rfind(ALTERNATE_SCREEN_OFF):
-                screen += ALTERNATE_SCREEN_OFF
-            screen += SCREEN_RESET + f"\x1b[2m{note}\x1b[0m\r\n".encode()
+        screen = self._restored_screen(restored, str(request.get("restore_note") or "")) if restored else b""
         session = Session(argv, cwd, env, rows, cols, str(request.get("title") or ""), screen)
         session.keep_screen = session.screen_changed = bool(request.get("keep_screen"))
         if restored:
@@ -483,6 +476,18 @@ class Daemon:
         self.sessions[session.id] = session
         self.selector.register(session.master, selectors.EVENT_READ, ("pty", session))
         return session
+
+    @staticmethod
+    def _restored_screen(restored: Dict[str, Any], note: str) -> bytes:
+        # A resumed agent redraws its conversation itself; its old frames,
+        # drawn by relative cursor moves, would come back scrambled.
+        screen = b"" if restored["resume"] else restored["screen"]
+        # Leaving the alternate screen also moves the cursor back, so only
+        # a program that was still on it (an editor, a pager) gets it.
+        if screen.rfind(ALTERNATE_SCREEN_ON) > screen.rfind(ALTERNATE_SCREEN_OFF):
+            screen += ALTERNATE_SCREEN_OFF
+        note = "".join(ch for ch in note if ch.isprintable())
+        return screen + SCREEN_RESET + f"\x1b[2m{note}\x1b[0m\r\n".encode()
 
     @staticmethod
     def _restored_command(restored: Dict[str, Any]) -> bytes:
