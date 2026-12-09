@@ -257,9 +257,9 @@ def test_shutdown_saves_open_screens(daemon_process):
     screens.remove(kept)
 
 
-def restore(path, screen, command, marker=b"$ "):
+def restore(path, screen, command, marker=b"$ ", resume=()):
     """A tab coming back after a restart, on bash so the command waits at its prompt."""
-    screens.save("0123abcd", screen, "/", command, [])
+    screens.save("0123abcd", screen, "/", command, list(resume))
     session = wire.ask({
         "op": "new", "argv": ["bash", "--norc", "--noprofile", "-i"], "env": SHELL_ENV, "cwd": "/",
         "restore": "0123abcd", "restore_note": "restored-note",
@@ -298,3 +298,40 @@ def test_restored_screen_leaves_full_screen_program(daemon, screen, leaves_alter
     sock.close()
     restored = output[: output.index(b"restored-note")]
     assert restored.count(b"\x1b[?1049l") == screen.count(b"\x1b[?1049l") + leaves_alternate
+
+
+def test_resumed_agent_drops_old_frames(daemon):
+    sock, output = restore(daemon, b"old-agent-frame", ["agent"], b"restored-note", resume=["true"])
+    sock.close()
+    assert b"old-agent-frame" not in output
+
+
+QUERIES = [
+    b"\x1b[6n", b"\x1b[c", b"\x1b[>c", b"\x1b[?2026$p", b"\x1b[>q", b"\x1b[?u", b"\x1b[14t",
+    b"\x1b]11;?\x07", b"\x1b]52;c;?\x1b\\", b"\x1bP$qm\x1b\\",
+]
+ORDINARY = [
+    b"\x1b[31m", b"\x1b[2J", b"\x1b[3A", b"\x1b[K", b"\x1b[1;2r", b"\x1b[?25l", b"\x1b[?1049h",
+    b"\x1b[22;0t", b"\x1b]0;title\x07", b"\x1b]7;file://h/tmp\x1b\\", b"\x1b]8;;https://x\x07",
+]
+
+
+@pytest.mark.parametrize(("sequence", "kept"), [(q, False) for q in QUERIES] + [(o, True) for o in ORDINARY])
+def test_replay_drops_terminal_queries(sequence, kept):
+    from ashyterm.ptyd.daemon import TERMINAL_QUERY
+
+    assert TERMINAL_QUERY.sub(b"", b"a" + sequence + b"b") == (b"a" + sequence + b"b" if kept else b"ab")
+
+
+def test_attach_replays_without_queries(daemon):
+    session = new_shell(daemon)
+    sock, rest = attach(daemon, session)
+    sock.sendall(wire.frame(wire.INPUT, b"printf 'q\\033[6nq-%s\\n' done\n"))
+    live, _ = read_until(sock, rest, b"q-done")
+    assert b"q\x1b[6nq-done" in live
+    sock.close()
+
+    again, rest = attach(daemon, session)
+    replay, _ = read_until(again, rest, b"qq-done")
+    again.close()
+    assert b"qq-done" in replay

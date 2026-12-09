@@ -20,6 +20,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import secrets
 import selectors
 import shlex
@@ -49,6 +50,18 @@ ALTERNATE_SCREEN_ON = b"\x1b[?1049h"
 ALTERNATE_SCREEN_OFF = b"\x1b[?1049l"
 # How long a restored command waits for the shell's prompt before it is dropped.
 TYPEAHEAD_WAIT = 10.0
+# Requests a program sends the terminal for a reply. Left in a replay, the
+# attaching terminal answers them again and the stale answers reach the shell
+# as typed text.
+TERMINAL_QUERY = re.compile(
+    rb"\x1b\[[?>=]?[0-9;]*[cn]"  # device attributes, status and cursor position
+    rb"|\x1b\[\??[0-9;]*\$p"  # mode state (DECRQM)
+    rb"|\x1b\[>[0-9]*q"  # terminal version (XTVERSION)
+    rb"|\x1b\[\?u"  # keyboard protocol flags
+    rb"|\x1b\[(?:1[134689]|2[01])(?:;[0-9]*)?t"  # window size, position and title
+    rb"|\x1b\][0-9]+(?:;[^;\x07\x1b]*)*;\?(?:\x07|\x1b\\)"  # colors and clipboard
+    rb"|\x1bP[$+]q[^\x1b]*\x1b\\"  # settings and capabilities (DECRQSS, XTGETTCAP)
+)
 # This code's identity: a daemon still running older code answers another one.
 CODE = hashlib.sha256(Path(__file__).read_bytes() + Path(wire.__file__).read_bytes()).hexdigest()[:16]
 
@@ -453,7 +466,9 @@ class Daemon:
         screen = b""
         if restored:
             note = "".join(ch for ch in str(request.get("restore_note") or "") if ch.isprintable())
-            screen = restored["screen"]
+            # A resumed agent redraws its conversation itself; its old frames,
+            # drawn by relative cursor moves, would come back scrambled.
+            screen = b"" if restored["resume"] else restored["screen"]
             # Leaving the alternate screen also moves the cursor back, so only
             # a program that was still on it (an editor, a pager) gets it.
             if screen.rfind(ALTERNATE_SCREEN_ON) > screen.rfind(ALTERNATE_SCREEN_OFF):
@@ -499,7 +514,7 @@ class Daemon:
             self._resize(session, client)
         else:
             client.outgoing += wire.frame(wire.SIZE, wire.resize_payload(*session.size))
-        client.outgoing += wire.frame(wire.OUTPUT, bytes(session.replay))
+        client.outgoing += wire.frame(wire.OUTPUT, TERMINAL_QUERY.sub(b"", session.replay))
         if rest:
             self._take_frames(session, client, rest)
 
