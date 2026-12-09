@@ -219,6 +219,7 @@ class DefaultSettings:
             "use_login_shell",
             "close_multiple_tabs_policy",
             "restore_tabs_after_crash",
+            "keep_screen_after_restart",
             "tab_attention_sound",
         ],
         "terminal": [
@@ -325,6 +326,7 @@ class DefaultSettings:
             "close_multiple_tabs_policy": "ask",  # ask, save_and_close, just_close
             # Keep a live snapshot of open tabs so they return after a crash.
             "restore_tabs_after_crash": True,
+            "keep_screen_after_restart": True,
             # VTE Features
             "terminal_scroll_mode": "automatic",
             "scrollback_lines": 10000,

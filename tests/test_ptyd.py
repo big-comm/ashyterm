@@ -9,16 +9,22 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from ashyterm.ptyd import wire
+from ashyterm.ptyd import screens, wire
 
 SRC = str(Path(__file__).resolve().parent.parent / "src")
 
 
 @pytest.fixture
-def daemon():
+def daemon(daemon_process):
+    return daemon_process[0]
+
+
+@pytest.fixture
+def daemon_process():
     # A Unix socket path holds ~108 bytes; pytest's tmp_path can be longer.
     short = Path(tempfile.mkdtemp(prefix="ptyd-", dir="/tmp"))
     path = short / "ptyd.sock"
@@ -30,7 +36,7 @@ def daemon():
         if path.exists():
             break
         time.sleep(0.05)
-    yield path
+    yield path, proc
     proc.terminate()
     proc.wait(timeout=5)
     shutil.rmtree(short, ignore_errors=True)
@@ -63,9 +69,11 @@ def read_until(sock, rest, needle, timeout=5.0):
     return bytes(output), code
 
 
+SHELL_ENV = {"PATH": os.environ["PATH"], "PS1": "$ ", "TERM": "dumb", "HOME": os.environ["HOME"]}
+
+
 def new_shell(path):
-    env = {"PATH": os.environ["PATH"], "PS1": "$ ", "TERM": "dumb", "HOME": os.environ["HOME"]}
-    return wire.ask({"op": "new", "argv": ["/bin/sh"], "env": env, "cwd": "/"}, path)["id"]
+    return wire.ask({"op": "new", "argv": ["/bin/sh"], "env": SHELL_ENV, "cwd": "/"}, path)["id"]
 
 
 def test_session_outlives_client_and_replays(daemon):
@@ -214,16 +222,79 @@ def test_idle_timer_starts_when_the_last_session_ends(monkeypatch):
     short = Path(tempfile.mkdtemp(prefix="ptyd-", dir="/tmp"))
     server = ptyd.Daemon(short / "s")
     try:
-        server.sessions["busy"] = object()
+        server.sessions["busy"] = SimpleNamespace(typeahead=b"", screen_changed=False)
         assert server._should_exit() is False
-        assert server._idle_timeout() is None
+        assert server._timeout() is None
         clock[0] += 3600.0  # an hour on an open terminal, with no wakeup
         del server.sessions["busy"]
         assert server._should_exit() is False
-        assert server._idle_timeout() == ptyd.IDLE_EXIT
+        assert server._timeout() == ptyd.IDLE_EXIT
         clock[0] += ptyd.IDLE_EXIT
         assert server._should_exit() is True
     finally:
         server.selector.close()
         server.listener.close()
         shutil.rmtree(short, ignore_errors=True)
+
+
+def test_shutdown_saves_open_screens(daemon_process):
+    path, proc = daemon_process
+    kept = wire.ask({"op": "new", "argv": ["/bin/sh"], "env": SHELL_ENV, "cwd": "/", "keep_screen": True}, path)["id"]
+    closed = wire.ask({"op": "new", "argv": ["/bin/sh"], "env": SHELL_ENV, "cwd": "/", "keep_screen": True}, path)["id"]
+    sock, rest = attach(path, kept)
+    sock.sendall(wire.frame(wire.INPUT, b"echo kept-$((1+1))\n"))
+    read_until(sock, rest, b"kept-2")
+    sock.close()
+    wire.ask({"op": "close", "id": closed}, path)
+
+    proc.terminate()
+    proc.wait(timeout=5)
+
+    saved = screens.load(kept)
+    assert saved is not None and b"kept-2" in saved["screen"]
+    assert saved["cwd"] == "/"
+    assert screens.load(closed) is None, "a closed tab is not to come back"
+    screens.remove(kept)
+
+
+def restore(path, screen, command, marker=b"$ "):
+    """A tab coming back after a restart, on bash so the command waits at its prompt."""
+    screens.save("0123abcd", screen, "/", command, [])
+    session = wire.ask({
+        "op": "new", "argv": ["bash", "--norc", "--noprofile", "-i"], "env": SHELL_ENV, "cwd": "/",
+        "restore": "0123abcd", "restore_note": "restored-note",
+    }, path)["id"]
+    sock, rest = attach(path, session)
+    output, _ = read_until(sock, rest, marker)
+    return sock, output
+
+
+def test_restored_command_waits_for_enter(daemon):
+    marker = daemon.parent / "ran"  # short: a wrapped command line would split the echo
+    sock, output = restore(daemon, b"old-output\r\n", ["touch", str(marker)], f"touch {marker}".encode())
+    assert b"old-output" in output and b"restored-note" in output
+    assert screens.load("0123abcd") is None, "the saved screen is used once"
+    time.sleep(0.3)
+    assert not marker.exists()
+
+    sock.sendall(wire.frame(wire.INPUT, b"\r"))
+    deadline = time.monotonic() + 5
+    while not marker.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert marker.exists()
+    sock.close()
+
+
+@pytest.mark.parametrize(
+    ("screen", "leaves_alternate"),
+    [
+        (b"$ top\r\n\x1b[?1049hTOP FRAME", True),
+        (b"$ less f\r\n\x1b[?1049hpage\x1b[?1049l$ ", False),
+        (b"$ ls\r\nfile\r\n", False),
+    ],
+)
+def test_restored_screen_leaves_full_screen_program(daemon, screen, leaves_alternate):
+    sock, output = restore(daemon, screen, [], b"restored-note")
+    sock.close()
+    restored = output[: output.index(b"restored-note")]
+    assert restored.count(b"\x1b[?1049l") == screen.count(b"\x1b[?1049l") + leaves_alternate

@@ -22,6 +22,7 @@ import json
 import os
 import secrets
 import selectors
+import shlex
 import signal
 import socket
 import struct
@@ -32,7 +33,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from . import wire
+from . import screens, wire
 
 # Output kept per session, replayed to whoever attaches.
 REPLAY_BYTES = 1024 * 1024
@@ -40,6 +41,14 @@ REPLAY_BYTES = 1024 * 1024
 MAX_CLIENT_BACKLOG = 8 * 1024 * 1024
 IDLE_EXIT = 30.0
 READ_CHUNK = 65536
+# Undoes what a program left on when its screen comes back after a restart:
+# keypad and mouse modes, bracketed paste, hidden cursor, colors; then clears
+# below the cursor, where a full-screen program left its status lines.
+SCREEN_RESET = b"\x1b[?1l\x1b>\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?25h\x1b[0m\r\n\x1b[J"
+ALTERNATE_SCREEN_ON = b"\x1b[?1049h"
+ALTERNATE_SCREEN_OFF = b"\x1b[?1049l"
+# How long a restored command waits for the shell's prompt before it is dropped.
+TYPEAHEAD_WAIT = 10.0
 # This code's identity: a daemon still running older code answers another one.
 CODE = hashlib.sha256(Path(__file__).read_bytes() + Path(wire.__file__).read_bytes()).hexdigest()[:16]
 
@@ -61,11 +70,20 @@ class Client:
 
 
 class Session:
-    def __init__(self, argv: List[str], cwd: str, env: Dict[str, str], rows: int, cols: int, title: str) -> None:
+    def __init__(
+        self, argv: List[str], cwd: str, env: Dict[str, str], rows: int, cols: int, title: str,
+        screen: bytes = b"",
+    ) -> None:
         self.id = secrets.token_hex(4)
         self.title = title
         self.created = time.time()
-        self.replay = bytearray()
+        self.replay = bytearray(screen[-REPLAY_BYTES:])
+        # Whether the screen is kept on disk, and whether it changed since.
+        self.keep_screen = False
+        self.screen_changed = False
+        # Text for the shell to read once its prompt is up, and until when to wait.
+        self.typeahead = b""
+        self.typeahead_until = 0.0
         self.clients: List[Client] = []
         self.active: Optional[Client] = None
         self.size = (rows, cols)
@@ -95,6 +113,10 @@ class Session:
         session.title = state["title"]
         session.created = state["created"]
         session.replay = bytearray(base64.b64decode(state["replay"]))
+        session.keep_screen = state.get("keep_screen", False)
+        session.screen_changed = session.keep_screen
+        session.typeahead = b""
+        session.typeahead_until = 0.0
         session.clients = []
         session.active = None
         session.size = tuple(state["size"])
@@ -108,6 +130,7 @@ class Session:
         return {
             "id": self.id, "title": self.title, "created": self.created, "size": list(self.size),
             "pid": self.pid, "master": self.master, "replay": base64.b64encode(bytes(self.replay)).decode(),
+            "keep_screen": self.keep_screen,
             "clients": [
                 {
                     "fd": c.sock.fileno(), "owner": c.owner, "size": list(c.size) if c.size else None,
@@ -125,6 +148,7 @@ class Session:
         return os.waitstatus_to_exitcode(status)
 
     def remember(self, chunk: bytes) -> None:
+        self.screen_changed = self.keep_screen
         self.replay += chunk
         if len(self.replay) > REPLAY_BYTES:
             del self.replay[: len(self.replay) - REPLAY_BYTES]
@@ -141,6 +165,22 @@ class Session:
             return Path(f"/proc/{foreground_group(self.master)}/comm").read_text().strip()
         except OSError:
             return ""
+
+    def save_screen(self) -> None:
+        group = foreground_group(self.master)
+        command, resume = screens.foreground(group) if group not in (0, self.pid) else ([], [])
+        screens.save(self.id, bytes(self.replay), self.cwd(), command, resume)
+        self.screen_changed = False
+
+    def type_when_prompted(self) -> None:
+        """Hand the typeahead to the shell once it waits at its prompt (line
+        editing turns canonical mode off); text sent earlier would be echoed
+        ahead of the prompt."""
+        if time.monotonic() > self.typeahead_until:
+            self.typeahead = b""
+        elif not termios.tcgetattr(self.master)[3] & termios.ICANON:
+            os.write(self.master, self.typeahead)
+            self.typeahead = b""
 
     def describe(self) -> Dict[str, Any]:
         return {
@@ -188,6 +228,7 @@ class Daemon:
         # When the daemon last ran out of sessions and requests; None while busy.
         self.idle_since: Optional[float] = time.monotonic()
         self.upgrading = False
+        self.next_screen_save = 0.0
         if resume is None:
             self.listener = self._bind()
         else:
@@ -250,8 +291,18 @@ class Daemon:
     # The loop
 
     def run(self) -> None:
+        try:
+            self._loop()
+        finally:
+            # Quit, logout and shutdown (SIGTERM) keep the newest screens.
+            if not self.upgrading:
+                self._save_screens(force=True)
+        self.listener.close()
+        self.path.unlink(missing_ok=True)
+
+    def _loop(self) -> None:
         while not self._should_exit():
-            for key, mask in self.selector.select(timeout=self._idle_timeout()):
+            for key, mask in self.selector.select(timeout=self._timeout()):
                 role, item = key.data
                 if role == "listen":
                     self._accept()
@@ -263,10 +314,12 @@ class Daemon:
                     self._read_client(*item)
                 if role == "client" and mask & selectors.EVENT_WRITE:
                     self._flush(*item)
+            for session in list(self.sessions.values()):
+                if session.typeahead:
+                    session.type_when_prompted()
+            self._save_screens()
             if self.upgrading:
                 self._upgrade()
-        self.listener.close()
-        self.path.unlink(missing_ok=True)
 
     def _should_exit(self) -> bool:
         if self.sessions or self.pending:
@@ -277,12 +330,33 @@ class Daemon:
             self.idle_since = now
         return now - self.idle_since >= IDLE_EXIT
 
-    def _idle_timeout(self) -> Optional[float]:
-        """Wait for events alone while a shell or request is open, so an open
-        terminal costs no periodic wakeup; idle, wake when the exit is due."""
-        if self.idle_since is None:
-            return None
-        return max(0.0, IDLE_EXIT - (time.monotonic() - self.idle_since))
+    def _timeout(self) -> Optional[float]:
+        """Wait for events alone while nothing is due, so an open terminal at
+        rest costs no periodic wakeup. Wake for the idle exit, for a changed
+        screen's save, and often while a restored command waits for a prompt."""
+        now = time.monotonic()
+        waits = []
+        if self.idle_since is not None:
+            waits.append(IDLE_EXIT - (now - self.idle_since))
+        if any(s.typeahead for s in self.sessions.values()):
+            waits.append(0.05)
+        if any(s.screen_changed for s in self.sessions.values()):
+            waits.append(self.next_screen_save - now)
+        return max(0.0, min(waits)) if waits else None
+
+    def _save_screens(self, force: bool = False) -> None:
+        now = time.monotonic()
+        if not force and now < self.next_screen_save:
+            return
+        changed = [s for s in self.sessions.values() if s.screen_changed]
+        if not changed:
+            return
+        self.next_screen_save = now + screens.SAVE_INTERVAL
+        for session in changed:
+            try:
+                session.save_screen()
+            except OSError as error:
+                print(f"ashyterm-ptyd: could not save the screen of {session.id}: {error}", file=sys.stderr)
 
     def _accept(self) -> None:
         sock, _ = self.listener.accept()
@@ -338,7 +412,14 @@ class Daemon:
             session = self._spawn(request)
             self._answer(sock, {"ok": True, "id": session.id, "pid": session.pid})
         elif op == "close":
-            self._session(request).hang_up()
+            session = self._session(request)
+            session.hang_up()
+            # The person closed the tab: nothing of it is to come back.
+            session.keep_screen = session.screen_changed = False
+            screens.remove(session.id)
+            self._answer(sock, {"ok": True})
+        elif op == "keep_screens":
+            self._keep_screens(bool(request.get("enabled")))
             self._answer(sock, {"ok": True})
         elif op == "attach":
             self._attach(sock, self._session(request), request, rest)
@@ -363,12 +444,48 @@ class Daemon:
         env = request.get("env") or dict(os.environ)
         if not (isinstance(env, dict) and all(isinstance(v, str) for v in env.values())):
             raise ValueError("env must map names to strings")
-        cwd = request.get("cwd") or str(Path.home())
         rows, cols = int(request.get("rows") or 24), int(request.get("cols") or 80)
-        session = Session(argv, cwd, env, rows, cols, str(request.get("title") or ""))
+        restored = screens.load(str(request["restore"])) if request.get("restore") else None
+        # A restored shell goes back where it was (the daemon read that from
+        # /proc), over the directory the tab last reported.
+        kept_cwd = (restored or {}).get("cwd")
+        cwd = kept_cwd if kept_cwd and os.path.isdir(kept_cwd) else request.get("cwd") or str(Path.home())
+        screen = b""
+        if restored:
+            note = "".join(ch for ch in str(request.get("restore_note") or "") if ch.isprintable())
+            screen = restored["screen"]
+            # Leaving the alternate screen also moves the cursor back, so only
+            # a program that was still on it (an editor, a pager) gets it.
+            if screen.rfind(ALTERNATE_SCREEN_ON) > screen.rfind(ALTERNATE_SCREEN_OFF):
+                screen += ALTERNATE_SCREEN_OFF
+            screen += SCREEN_RESET + f"\x1b[2m{note}\x1b[0m\r\n".encode()
+        session = Session(argv, cwd, env, rows, cols, str(request.get("title") or ""), screen)
+        session.keep_screen = session.screen_changed = bool(request.get("keep_screen"))
+        if restored:
+            screens.remove(str(request["restore"]))
+            session.typeahead = self._restored_command(restored)
+            session.typeahead_until = time.monotonic() + TYPEAHEAD_WAIT
         self.sessions[session.id] = session
         self.selector.register(session.master, selectors.EVENT_READ, ("pty", session))
         return session
+
+    @staticmethod
+    def _restored_command(restored: Dict[str, Any]) -> bytes:
+        """An agent's conversation reopens by itself; any other program is typed
+        at the prompt for the person to run with Enter or drop, since running
+        it again unseen could repeat what it was doing (an update, a deploy).
+        A command with a control character is dropped: a newline in it would
+        run it."""
+        if restored["resume"]:
+            return shlex.join(restored["resume"]).encode() + b"\r"
+        line = shlex.join(restored["command"])
+        return line.encode() if line.isprintable() else b""
+
+    def _keep_screens(self, enabled: bool) -> None:
+        for session in self.sessions.values():
+            session.keep_screen = session.screen_changed = enabled
+        if not enabled:
+            screens.prune(set())
 
     def _attach(self, sock: socket.socket, session: Session, request: Dict[str, Any], rest: bytes) -> None:
         client = Client(sock, owner=bool(request.get("owner")))
@@ -492,9 +609,14 @@ class Daemon:
             self._resize(session, (owners or session.clients)[-1])
 
 
+def _exit_on_sigterm(_signum: int, _frame: Any) -> None:
+    raise SystemExit(0)
+
+
 def main() -> None:
     os.umask(0o077)
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    signal.signal(signal.SIGTERM, _exit_on_sigterm)
     path = Path(sys.argv[1]) if len(sys.argv) > 1 else wire.socket_path()
     resume = None
     if len(sys.argv) > 3 and sys.argv[2] == "--resume":

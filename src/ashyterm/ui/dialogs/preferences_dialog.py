@@ -9,6 +9,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, GObject, Gtk, Pango
 
+from ...ptyd.shell import KEEP_SCREEN_SETTING
 from ...settings.manager import SettingsManager
 from ...settings.scrolling import SCROLL_MODES
 from ...utils.logger import get_logger
@@ -597,14 +598,26 @@ class PreferencesDialog(Adw.PreferencesWindow):
         )
         startup_group.add(close_policy_row)
 
-        startup_group.add(
-            self._create_switch_row(
-                _("Restore Tabs After an Unexpected Shutdown"),
-                _("Reopen tabs, splits and windows after a crash or power loss"),
-                "restore_tabs_after_crash",
-                default_value=True,
-            )
+        restore_tabs_row = self._create_switch_row(
+            _("Restore Tabs After an Unexpected Shutdown"),
+            _("Reopen tabs, splits and windows after a crash or power loss"),
+            "restore_tabs_after_crash",
+            default_value=True,
         )
+        startup_group.add(restore_tabs_row)
+        keep_screen_row = self._create_switch_row(
+            _("Keep Screen Contents After a Restart"),
+            _(
+                "Restored tabs show what they displayed and coding agents reopen "
+                "their conversation; the text is saved on disk, readable only by you"
+            ),
+            KEEP_SCREEN_SETTING,
+            default_value=True,
+        )
+        restore_tabs_row.bind_property(
+            "active", keep_screen_row, "sensitive", GObject.BindingFlags.SYNC_CREATE
+        )
+        startup_group.add(keep_screen_row)
 
         backup_group = Adw.PreferencesGroup()
         page.add(backup_group)

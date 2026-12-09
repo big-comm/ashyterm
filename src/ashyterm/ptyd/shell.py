@@ -6,11 +6,12 @@ that session; the shell's own pid is kept on the terminal for the cwd and
 from __future__ import annotations
 
 import sys
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Set
 
 from ..utils.flatpak_host import is_flatpak
 from ..utils.logger import get_logger
-from . import wire
+from ..utils.translation_utils import _
+from . import screens, wire
 from .attach import ensure_daemon, package_root
 
 logger = get_logger("ashyterm.ptyd")
@@ -19,8 +20,14 @@ logger = get_logger("ashyterm.ptyd")
 _ATTACH = "import sys; sys.path.insert(0, sys.argv.pop(1)); from ashyterm.ptyd.attach import main; main()"
 
 
-def persistent_shell_command(command: List[str], env: Dict[str, str], working_dir: str, terminal: Any) -> List[str]:
+def persistent_shell_command(
+    command: List[str], env: Dict[str, str], working_dir: str, terminal: Any, keep_screen: bool
+) -> List[str]:
     """Start `command` in the daemon and return the argv that joins it.
+
+    `keep_screen` saves the session's screen so it comes back after a restart.
+    A tab restored after one (``_ptyd_restore`` names the session it had)
+    starts with that session's screen and program.
 
     Under Flatpak the shell runs on the host through flatpak-spawn, which the
     daemon can't own: the command is returned as is. When the daemon can't
@@ -33,10 +40,15 @@ def persistent_shell_command(command: List[str], env: Dict[str, str], working_di
         return _join(terminal, kept["id"], kept["pid"])
     try:
         ensure_daemon()
-        answer = wire.ask({
+        request = {
             "op": "new", "argv": command, "env": env, "cwd": working_dir,
             "rows": terminal.get_row_count(), "cols": terminal.get_column_count(),
-        })
+            "keep_screen": keep_screen,
+        }
+        restore = getattr(terminal, "_ptyd_restore", None)
+        if restore:
+            request.update(restore=restore, restore_note=_("── Restored after a restart ──"))
+        answer = wire.ask(request)
     except (OSError, RuntimeError, ValueError) as error:
         logger.warning(f"Terminal daemon unavailable, this tab won't be kept open: {error}")
         return command
@@ -60,6 +72,42 @@ def kept_sessions() -> List[Dict[str, Any]]:
     except (OSError, RuntimeError) as error:
         logger.warning(f"Could not list kept terminal sessions: {error}")
         return []
+
+
+KEEP_SCREEN_SETTING = "keep_screen_after_restart"
+
+
+def screens_kept(settings_manager: Any) -> bool:
+    """Whether tabs keep their screen for a restart: only while tabs are restored."""
+    return bool(
+        settings_manager.get("restore_tabs_after_crash", True)
+        and settings_manager.get(KEEP_SCREEN_SETTING, True)
+    )
+
+
+def keep_screens(enabled: bool) -> None:
+    """Start or stop saving every open tab's screen; stopping deletes the saved ones."""
+    if is_flatpak():
+        return
+    try:
+        wire.ask({"op": "keep_screens", "enabled": enabled})
+    except (FileNotFoundError, ConnectionRefusedError):
+        if not enabled:
+            screens.prune(set())
+    except (OSError, RuntimeError) as error:
+        logger.warning(f"Could not change whether screens are kept: {error}")
+
+
+def forget_screens(keep: Set[str]) -> None:
+    """Delete saved screens no tab will restore: those of `keep` and of the
+    daemon's running sessions stay."""
+    if is_flatpak():
+        return
+    try:
+        running = {s["id"] for s in wire.list_sessions()}
+        screens.prune(keep | running)
+    except (OSError, RuntimeError) as error:
+        logger.warning(f"Could not delete old saved screens: {error}")
 
 
 def shell_pid(terminal: Any, fallback: int) -> int:

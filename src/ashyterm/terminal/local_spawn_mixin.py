@@ -16,12 +16,13 @@ from gi.repository import GLib, Vte
 
 if TYPE_CHECKING:
     from ..sessions.models import SessionItem
+    from ..settings.manager import SettingsManager
     from .highlighter import HighlightedTerminalProxy
 
 from ..utils.flatpak_host import (
     get_host_shell, host_shell_command, is_flatpak, prepare_host_bash, shell_temp_root,
 )
-from ..ptyd.shell import persistent_shell_command
+from ..ptyd.shell import persistent_shell_command, screens_kept
 from ..utils.logger import log_terminal_event
 from ..utils.osc7 import OSC7_HOST_DETECTION_SNIPPET
 
@@ -29,9 +30,10 @@ from ..utils.osc7 import OSC7_HOST_DETECTION_SNIPPET
 class LocalSpawnMixin:
     """Mixin providing local terminal spawning capabilities."""
 
+    settings_manager: "SettingsManager"
+
     # Attributes provided by ProcessSpawner:
     # - logger
-    # - settings_manager
     # - platform_info
     # - command_builder
     # - environment_manager
@@ -229,7 +231,9 @@ class LocalSpawnMixin:
 
             if spawn_type == "local":
                 cmd = host_shell_command(cmd, env, working_dir, terminal)
-                cmd = persistent_shell_command(cmd, env, working_dir, terminal)
+                cmd = persistent_shell_command(
+                    cmd, env, working_dir, terminal, screens_kept(self.settings_manager)
+                )
             proc = subprocess.Popen(
                 cmd,
                 cwd=working_dir,
@@ -304,7 +308,9 @@ class LocalSpawnMixin:
             else:
                 cmd, env, temp_dir_path, _shell_name = self._prepare_shell_environment()
             cmd = host_shell_command(cmd, env, working_dir, terminal)
-            cmd = persistent_shell_command(cmd, env, working_dir, terminal)
+            cmd = persistent_shell_command(
+                cmd, env, working_dir, terminal, screens_kept(self.settings_manager)
+            )
             env_list = [f"{k}={v}" for k, v in env.items()]
 
             final_user_data = {

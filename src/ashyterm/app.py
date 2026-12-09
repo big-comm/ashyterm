@@ -17,6 +17,7 @@ from .settings.config import (
     APP_TITLE,
     APP_VERSION,
 )
+from .ptyd.shell import KEEP_SCREEN_SETTING, keep_screens, screens_kept
 from .settings.manager import SettingsManager, get_settings_manager
 from .utils.logger import get_logger
 from .utils.translation_utils import _
@@ -105,6 +106,7 @@ class CommTerminalApp(Adw.Application):
         try:
             self.logger.info("Initializing application subsystems")
             self.settings_manager = get_settings_manager()
+            self.settings_manager.add_change_listener(self._on_screen_setting_changed)
             theme = self.settings_manager.get("gtk_theme", "dark")
             style_manager = Adw.StyleManager.get_default()
 
@@ -251,6 +253,11 @@ class CommTerminalApp(Adw.Application):
                 self._update_window_shortcuts()
             except Exception as e:
                 self.logger.debug(f"Shortcut refresh failed after '{key}' change: {e}")
+
+    def _on_screen_setting_changed(self, key: str, _old_value, _new_value) -> None:
+        """Tell the terminal daemon whether open tabs keep their screen."""
+        if key in ("restore_tabs_after_crash", KEEP_SCREEN_SETTING):
+            keep_screens(screens_kept(self.settings_manager))
 
     def _update_window_shortcuts(self) -> None:
         """Apply every configured shortcut, defaults included, to its action."""
@@ -438,8 +445,9 @@ class CommTerminalApp(Adw.Application):
 
     def _on_shutdown(self, app) -> None:
         self.logger.info("Application shutdown initiated")
-        # Quit, logout and SIGTERM keep the last snapshot for the next start.
+        # Quit, logout and SIGTERM keep the open tabs for the next start.
         if self._session_autosaver is not None:
+            self._session_autosaver.save()
             self._session_autosaver.freeze()
         from .core.tasks import AsyncTaskManager
         from .terminal.spawner import cleanup_spawner
