@@ -337,7 +337,7 @@ class SessionTreeView:
         label.set_markup(self._row_markup(item))
         dot.set_visible(is_session)
         dot.remove_css_class("connected")
-        if is_session and item.name in self._open_session_names():
+        if is_session and (item.name, item.folder_path) in self._open_session_keys():
             dot.add_css_class("connected")
 
     @staticmethod
@@ -359,22 +359,25 @@ class SessionTreeView:
             f"{GLib.markup_escape_text(subtitle)}</span>"
         )
 
-    def _open_session_names(self) -> set:
-        """Names of saved sessions that currently have an open tab."""
+    def _open_session_keys(self) -> set:
+        """(name, folder) of saved sessions that currently have an open tab.
+
+        The folder tells apart same-named sessions saved in different folders.
+        """
         tab_manager = getattr(self.parent_window, "tab_manager", None)
         if tab_manager is None:
             return set()
         return {
-            tab.session_item.name
+            (tab.session_item.name, tab.session_item.folder_path)
             for tab in tab_manager.tabs
             if isinstance(getattr(tab, "session_item", None), SessionItem)
         }
 
     def refresh_if_connections_changed(self) -> None:
         """Repaint the connected dots when the set of open sessions changed."""
-        names = self._open_session_names()
-        if names != getattr(self, "_connected_names", set()):
-            self._connected_names = names
+        keys = self._open_session_keys()
+        if keys != getattr(self, "_connected_keys", set()):
+            self._connected_keys = keys
             self.refresh_tree()
 
     def _on_kebab_clicked(self, button: Gtk.Button, list_item: Gtk.ListItem) -> None:

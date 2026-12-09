@@ -86,20 +86,10 @@ class WindowTabsMixin:
     # ─── Tab Layout / Title ────────────────────────────────────────────
 
     def _update_tab_layout(self):
-        """Keep the header on the app title; the tab strip is always below it.
-
-        The plain title is only shown while the window has no tabs.
-        """
-        tab_count = self.tab_manager.get_tab_count()
+        """Keep the window title; the tab strip below the header lists the tabs."""
         self.set_title(APP_TITLE)
         if getattr(self, "session_tree", None) is not None:
             GLib.idle_add(self.session_tree.refresh_if_connections_changed)
-
-        if tab_count >= 1:
-            self.title_stack.set_visible_child_name("tabs-view")
-        else:
-            self.title_stack.set_visible_child_name("title-view")
-            self.single_tab_title_widget.set_title(APP_TITLE)
 
     # ─── Tab Change Handler ────────────────────────────────────────────
 

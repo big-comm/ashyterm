@@ -115,8 +115,6 @@ class WindowUIBuilder:
         self.font_sizer_widget: Any = None
         self.scrolled_tab_bar = None
         self.tab_list_button = None
-        self.single_tab_title_widget = None
-        self.title_stack = None
         self.toast_overlay = None
         self.content_overlay = None
         self.search_bar = None
@@ -170,6 +168,7 @@ class WindowUIBuilder:
         """Applies application-wide CSS for various custom widgets."""
         self._load_css("window.css")
         self._load_css("components.css")
+        self._load_css("theme.gtkcss")
         self._load_css("chrome.gtkcss")
 
         # Deferred: not needed for initial window render

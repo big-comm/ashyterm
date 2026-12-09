@@ -124,8 +124,6 @@ class WindowLifecycleMixin:
         self.cleanup_popover = self.ui_builder.cleanup_popover
         self.font_sizer_widget = self.ui_builder.font_sizer_widget
         self.scrolled_tab_bar = self.ui_builder.scrolled_tab_bar
-        self.single_tab_title_widget = self.ui_builder.single_tab_title_widget
-        self.title_stack = self.ui_builder.title_stack
         self.toast_overlay = self.ui_builder.toast_overlay
         self.content_overlay = self.ui_builder.content_overlay
         self.search_bar = self.ui_builder.search_bar

@@ -359,15 +359,10 @@ def build_header_bar(builder: "WindowUIBuilder") -> Adw.HeaderBar:
     builder.tab_strip.append(builder.scrolled_tab_bar)
     builder.tab_strip.append(builder.tab_list_button)
 
-    subtitle = _("Terminal • SSH • SFTP • Linux")
-    builder.single_tab_title_widget = Adw.WindowTitle(
-        title=_("Ashy Terminal"), subtitle=subtitle
+    header_bar.set_title_widget(
+        Adw.WindowTitle(
+            title=_("Ashy Terminal"), subtitle=_("Terminal • SSH • SFTP • Linux")
+        )
     )
-    tabs_title_widget = Adw.WindowTitle(title=_("Ashy Terminal"), subtitle=subtitle)
-
-    builder.title_stack = Gtk.Stack()
-    builder.title_stack.add_named(tabs_title_widget, "tabs-view")
-    builder.title_stack.add_named(builder.single_tab_title_widget, "title-view")
-    header_bar.set_title_widget(builder.title_stack)
 
     return header_bar

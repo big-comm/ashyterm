@@ -1,6 +1,6 @@
 # ashyterm/ui/sidebar_manager.py
 
-from typing import TYPE_CHECKING, Any, List, Tuple
+from typing import TYPE_CHECKING
 
 import gi
 
@@ -8,6 +8,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, GLib, Gtk
 
 from ..sessions.models import SessionFolder, SessionItem
+from ..utils.accessibility import set_label as a11y_label
 from ..utils.icons import set_button_icon
 from ..utils.logger import get_logger
 from ..utils.tooltip_helper import get_tooltip_helper
@@ -39,9 +40,7 @@ class SidebarManager:
         self.pin_sidebar_button = ui.pin_sidebar_button
         self._updating_pin = False
         self._updating_toggle = False
-        self._updating_width = False
         self._switching_mode = False
-        self._width_save_id = 0
         self.search_entry = ui.sidebar_search_entry
         self.add_session_button = ui.add_session_button
         self.add_folder_button = ui.add_folder_button
@@ -57,18 +56,13 @@ class SidebarManager:
         self.toggle_sidebar_button.connect("toggled", self._on_toggle_sidebar)
         self.pin_sidebar_button.connect("toggled", self._on_pin_toggled)
         self.split.connect("notify::show-sidebar", self._on_show_sidebar_changed)
-        self.split.connect(
-            "notify::sidebar-width-fraction", self._on_sidebar_width_changed
-        )
 
         sidebar_key_controller = Gtk.EventControllerKey.new()
         sidebar_key_controller.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         sidebar_key_controller.connect("key-pressed", self._on_sidebar_key_pressed)
         self.sidebar_box.add_controller(sidebar_key_controller)
 
-        self.sidebar_box.connect("notify::width", self._on_sidebar_folded_changed)
-
-        # MODIFIED: Connect the buttons to intermediate methods in this class
+        # Buttons go through methods that first close an unpinned overlay
         self.add_session_button.connect("clicked", self._on_add_session_clicked)
         self.add_folder_button.connect("clicked", self._on_add_folder_clicked)
         self.edit_button.connect("clicked", self._on_edit_selected_clicked)
@@ -82,7 +76,6 @@ class SidebarManager:
         self.search_entry.add_controller(search_key_controller)
 
 
-    # NEW: Callback methods that close the popover before calling the action
     def _close_popover_if_active(self):
         """Close an unpinned overlay before a dialog, so the dialog is not covered."""
         if self.split.get_collapsed() and self.split.get_show_sidebar():
@@ -181,6 +174,7 @@ class SidebarManager:
             _("Unpin the sessions panel") if pinned else _("Pin the sessions panel")
         )
         get_tooltip_helper().add_tooltip(self.pin_sidebar_button, tooltip)
+        a11y_label(self.pin_sidebar_button, tooltip)
 
     def _on_toggle_sidebar(self, button: Gtk.ToggleButton) -> None:
         """Show or hide the sessions panel in both pin states."""
@@ -210,25 +204,12 @@ class SidebarManager:
             self.session_tree.clear_search()
         self._transfer_focus_to_terminal()
 
-    def _transfer_focus_to_terminal(self):
-        """Transfer focus to the active terminal after popup closes."""
-        try:
-            # Get the active terminal from the tab manager
-            if hasattr(self.window, "tab_manager") and self.window.tab_manager:
-                active_terminal = self.window.tab_manager.get_selected_terminal()
-                if active_terminal and active_terminal.get_realized():
-                    # Use idle_add to ensure the UI is ready
-                    def focus_terminal():
-                        if active_terminal.get_can_focus():
-                            active_terminal.grab_focus()
-                            self.logger.debug(
-                                "Focus transferred to terminal after popup close"
-                            )
-                        return False
-
-                    GLib.idle_add(focus_terminal)
-        except Exception as e:
-            self.logger.error(f"Failed to transfer focus to terminal: {e}")
+    def _transfer_focus_to_terminal(self) -> None:
+        """Give focus back to the active terminal after the panel closes."""
+        tab_manager = self.window.tab_manager
+        terminal = tab_manager.get_selected_terminal()
+        if terminal is not None:
+            tab_manager._schedule_terminal_focus(terminal)
 
     def _on_sidebar_key_pressed(self, _, keyval, _keycode, state) -> bool:
         if (
@@ -252,9 +233,6 @@ class SidebarManager:
                 return Gdk.EVENT_STOP
 
         return Gdk.EVENT_PROPAGATE
-
-    def _on_sidebar_folded_changed(self, flap, param):
-        self._update_sidebar_responsive_design()
 
     def _on_search_changed(self, search_entry: Gtk.SearchEntry) -> None:
         search_text = search_entry.get_text().lower()
@@ -316,9 +294,7 @@ class SidebarManager:
         total = self.split.get_width()
         if total <= width:
             return
-        self._updating_width = True
         self.split.set_sidebar_width_fraction(width / total)
-        self._updating_width = False
 
     def _apply_width_when_mapped(self) -> bool:
         self._width_tries += 1
@@ -331,105 +307,3 @@ class SidebarManager:
             self._set_split_width(target)
             return self._width_tries < 40
         return GLib.SOURCE_REMOVE
-
-    def _on_sidebar_width_changed(self, *_args) -> None:
-        if self._updating_width:
-            return
-        if self._width_save_id:
-            GLib.source_remove(self._width_save_id)
-        self._width_save_id = GLib.timeout_add(400, self._save_sidebar_width)
-
-    def _save_sidebar_width(self) -> bool:
-        self._width_save_id = 0
-        total = self.split.get_width() or self.window.get_width()
-        if total <= 0:
-            return GLib.SOURCE_REMOVE
-        width = int(round(self.split.get_sidebar_width_fraction() * total))
-        width = max(220, min(width, 340))
-        current = int(self.settings_manager.get("sidebar_width", 300) or 300)
-        if current != width:
-            self.settings_manager.set("sidebar_width", width)
-        return GLib.SOURCE_REMOVE
-
-    def _update_sidebar_responsive_design(self):
-        sidebar_width = self.sidebar_box.get_width()
-        if sidebar_width == 0:
-            sidebar_width = self._calculate_sidebar_natural_width()
-        if sidebar_width < 260:
-            self.sidebar_box.add_css_class("sidebar-compact")
-        else:
-            self.sidebar_box.remove_css_class("sidebar-compact")
-
-    def _calculate_sidebar_natural_width(self) -> int:
-        """Calculate the natural width required for the sidebar content."""
-        min_width, max_width, padding = 220, 500, 32
-        tree_widget = self.session_tree.get_widget()
-        if not tree_widget:
-            return 300
-
-        tree_req = tree_widget.get_preferred_size()
-        tree_width = (
-            tree_req.natural_size.width
-            if tree_req and tree_req.natural_size.width > 0
-            else 250
-        )
-        content_width = self._measure_tree_content_width()
-        tree_width = max(tree_width, content_width)
-
-        content_width = max(tree_width, 200, 200) + padding  # toolbar, search
-        return max(min_width, min(content_width, max_width))
-
-    def _measure_tree_content_width(self) -> int:
-        """Measure the width of the widest visible text content in the session tree."""
-        temp_label = Gtk.Label(use_markup=False)
-        temp_label.add_css_class("sidebar-session-tree")
-        max_width = 0
-        expanded_paths = set(self.settings_manager.get("tree_expanded_folders", []))
-        visible_items = self._get_visible_tree_items(expanded_paths)
-
-        for item, depth in visible_items:
-            if hasattr(item, "name") and item.name:
-                temp_label.set_text(item.name)
-                req = temp_label.get_preferred_size()
-                if req and req.natural_size.width > 0:
-                    text_width = req.natural_size.width
-                    total_width = (
-                        text_width + 20 + (depth * 20) + 24
-                    )  # icon, indent, margins
-                    if total_width > max_width:
-                        max_width = total_width
-        return max(int(max_width), 180)
-
-    def _get_visible_tree_items(self, expanded_paths: set) -> List[Tuple[Any, int]]:
-        """Get all currently visible items in the tree with their indentation depth."""
-        visible_items = []
-        for item in list(self.window.session_store) + list(self.window.layouts):
-            if not getattr(item, "folder_path", ""):
-                visible_items.append((item, 0))
-        for folder in self.window.folder_store:
-            if not getattr(folder, "parent_path", ""):
-                visible_items.append((folder, 0))
-                if folder.path in expanded_paths:
-                    visible_items.extend(
-                        self._get_folder_children(folder.path, expanded_paths, 1)
-                    )
-        return visible_items
-
-    def _get_folder_children(
-        self, parent_path: str, expanded_paths: set, depth: int
-    ) -> List[Tuple[Any, int]]:
-        """Recursively get children of a folder at a given depth."""
-        children = []
-        for item in list(self.window.session_store) + list(self.window.layouts):
-            if getattr(item, "folder_path", "") == parent_path:
-                children.append((item, depth))
-        for folder in self.window.folder_store:
-            if getattr(folder, "parent_path", "") == parent_path:
-                children.append((folder, depth))
-                if folder.path in expanded_paths:
-                    children.extend(
-                        self._get_folder_children(
-                            folder.path, expanded_paths, depth + 1
-                        )
-                    )
-        return children
