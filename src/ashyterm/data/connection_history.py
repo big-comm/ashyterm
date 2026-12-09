@@ -6,13 +6,12 @@ import threading
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import List, Optional
+from typing import Callable, List, Optional
 
 from ..utils.logger import get_logger
 from ..utils.security import atomic_json_write
 
 MAX_ENTRIES = 100
-VALID_KINDS = ("ssh", "local", "sftp")
 
 
 @dataclass
@@ -22,6 +21,13 @@ class HistoryEntry:
     kind: str
     last_used: float
     count: int = 1
+    folder_path: str = ""
+
+    @property
+    def key(self) -> tuple:
+        """What makes an entry unique: SSH and SFTP of one session, or
+        same-named sessions in different folders, are separate entries."""
+        return (self.session_name, self.folder_path, self.kind)
 
 
 class ConnectionHistory:
@@ -35,7 +41,16 @@ class ConnectionHistory:
             path = Path(get_config_directory()) / "connection_history.json"
         self._path = Path(path)
         self._lock = threading.RLock()
+        self._listeners: List[Callable[[], None]] = []
         self._entries: List[HistoryEntry] = self._load()
+
+    def add_listener(self, listener: Callable[[], None]) -> None:
+        """Call ``listener`` after the history changed (for open panels)."""
+        self._listeners.append(listener)
+
+    def _notify(self) -> None:
+        for listener in list(self._listeners):
+            listener()
 
     def _load(self) -> List[HistoryEntry]:
         try:
@@ -58,6 +73,7 @@ class ConnectionHistory:
                         kind=str(item.get("kind", "local")),
                         last_used=float(item.get("last_used", 0.0)),
                         count=max(1, int(item.get("count", 1))),
+                        folder_path=str(item.get("folder_path", "")),
                     )
                 )
             except (KeyError, TypeError, ValueError, AttributeError):
@@ -71,35 +87,41 @@ class ConnectionHistory:
         except OSError as e:
             self.logger.error(f"Could not save connection history: {e}")
 
-    def record(self, session_name: str, host: str, kind: str) -> None:
+    def record(
+        self, session_name: str, host: str, kind: str, folder_path: str = ""
+    ) -> None:
+        entry = HistoryEntry(session_name, host, kind, time.time(), 1, folder_path)
         with self._lock:
-            count = 1
-            for i, e in enumerate(self._entries):
-                if e.session_name == session_name:
-                    count = e.count + 1
+            for i, existing in enumerate(self._entries):
+                if existing.key == entry.key:
+                    entry.count = existing.count + 1
                     del self._entries[i]
                     break
-            self._entries.insert(
-                0, HistoryEntry(session_name, host, kind, time.time(), count)
-            )
+            self._entries.insert(0, entry)
             del self._entries[MAX_ENTRIES:]
             self._save()
+        self._notify()
 
     def recent(self, limit: int = 50) -> List[HistoryEntry]:
         with self._lock:
             return [HistoryEntry(**asdict(e)) for e in self._entries[:limit]]
 
-    def remove(self, session_name: str) -> None:
+    def remove(self, key: tuple) -> None:
+        """Remove the entry whose :attr:`HistoryEntry.key` is ``key``."""
         with self._lock:
             before = len(self._entries)
-            self._entries = [e for e in self._entries if e.session_name != session_name]
-            if len(self._entries) != before:
+            self._entries = [e for e in self._entries if e.key != key]
+            changed = len(self._entries) != before
+            if changed:
                 self._save()
+        if changed:
+            self._notify()
 
     def clear(self) -> None:
         with self._lock:
             self._entries = []
             self._save()
+        self._notify()
 
 
 _shared_history: Optional[ConnectionHistory] = None

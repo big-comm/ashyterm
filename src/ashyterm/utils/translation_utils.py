@@ -19,3 +19,4 @@ gettext.bindtextdomain("ashyterm", locale_dir)
 gettext.textdomain("ashyterm")
 
 _: Callable[[str], str] = gettext.gettext
+ngettext: Callable[[str, str, int], str] = gettext.ngettext

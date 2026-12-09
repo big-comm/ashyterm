@@ -2,21 +2,17 @@
 """Side panel listing recently used sessions."""
 
 import time
-from pathlib import Path
 from typing import List, Optional
 
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, GObject, Gtk
+from gi.repository import Adw, GLib, GObject, Gtk, Pango
 
 from ...data.connection_history import ConnectionHistory, HistoryEntry
 from ...utils.icons import icon_button, icon_image
-from ...utils.translation_utils import _
-
-_CSS_FILE = Path(__file__).parent.parent.parent / "data" / "styles" / "panels.gtkcss"
-_css_loaded = False
+from ...utils.translation_utils import _, ngettext
 
 _KIND_ICONS = {
     "ssh": "network-server-symbolic",
@@ -25,44 +21,34 @@ _KIND_ICONS = {
 }
 
 
-def _ensure_css() -> None:
-    global _css_loaded
-    if _css_loaded:
-        return
-    display = Gdk.Display.get_default()
-    if display is None or not _CSS_FILE.exists():
-        return
-    provider = Gtk.CssProvider()
-    provider.load_from_path(str(_CSS_FILE))
-    Gtk.StyleContext.add_provider_for_display(
-        display, provider, Gtk.STYLE_PROVIDER_PRIORITY_USER + 10
-    )
-    _css_loaded = True
-
-
 def format_relative_time(timestamp: float, now: Optional[float] = None) -> str:
     """Return a short localized relative time such as '5 min ago'."""
     delta = max(0, int((now if now is not None else time.time()) - timestamp))
     if delta < 60:
         return _("just now")
     if delta < 3600:
-        return _("{n} min ago").format(n=delta // 60)
+        n = delta // 60
+        return ngettext("{n} minute ago", "{n} minutes ago", n).format(n=n)
     if delta < 86400:
-        return _("{n} h ago").format(n=delta // 3600)
-    return _("{n} d ago").format(n=delta // 86400)
+        n = delta // 3600
+        return ngettext("{n} hour ago", "{n} hours ago", n).format(n=n)
+    n = delta // 86400
+    return ngettext("{n} day ago", "{n} days ago", n).format(n=n)
 
 
 class HistoryPanel(Gtk.Box):
     __gtype_name__ = "AshyHistoryPanel"
     __gsignals__ = {
-        "session-activated": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
+        # name, folder path, kind ("ssh" / "sftp")
+        "session-activated": (GObject.SignalFlags.RUN_FIRST, None, (str, str, str)),
     }
 
     def __init__(self, history: ConnectionHistory):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        _ensure_css()
         self._history = history
         self._entries: List[HistoryEntry] = []
+        # Reopening a session from here changes the list while it is shown
+        history.add_listener(lambda: GLib.idle_add(self.refresh))
         self.add_css_class("ashy-history-panel")
 
         header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -133,12 +119,12 @@ class HistoryPanel(Gtk.Box):
 
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True)
         name = Gtk.Label(label=entry.session_name, xalign=0)
-        name.set_ellipsize(3)  # Pango.EllipsizeMode.END
+        name.set_ellipsize(Pango.EllipsizeMode.END)
         name.add_css_class("ashy-history-name")
         text.append(name)
         if entry.host:
             sub = Gtk.Label(label=entry.host, xalign=0)
-            sub.set_ellipsize(3)
+            sub.set_ellipsize(Pango.EllipsizeMode.END)
             sub.add_css_class("ashy-history-sub")
             text.append(sub)
         box.append(text)
@@ -154,14 +140,11 @@ class HistoryPanel(Gtk.Box):
             css_classes=["flat", "circular", "ashy-history-remove"],
         )
         remove.set_valign(Gtk.Align.CENTER)
-        remove.connect("clicked", lambda _b, n=entry.session_name: self._remove(n))
+        remove.connect("clicked", lambda _b, k=entry.key: self._history.remove(k))
         box.append(remove)
 
         row.set_child(box)
 
-        click = Gtk.GestureClick(button=Gdk.BUTTON_SECONDARY)
-        click.connect("pressed", lambda *_a, n=entry.session_name: self._remove(n))
-        row.add_controller(click)
         return row
 
     def _filter_row(self, row: Gtk.ListBoxRow) -> bool:
@@ -173,15 +156,31 @@ class HistoryPanel(Gtk.Box):
             return True
         return query in entry.session_name.lower() or query in entry.host.lower()
 
-    def _remove(self, session_name: str) -> None:
-        self._history.remove(session_name)
-        self.refresh()
-
     def _on_clear_clicked(self, _button) -> None:
-        self._history.clear()
-        self.refresh()
+        dialog = Adw.AlertDialog(
+            heading=_("Clear history"),
+            body=_("Remove every entry from the connection history?"),
+        )
+        dialog.add_response("cancel", _("Cancel"))
+        dialog.add_response("clear", _("Clear"))
+        dialog.set_response_appearance("clear", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.set_default_response("cancel")
+        dialog.set_close_response("cancel")
+        dialog.connect(
+            "response", lambda _d, response: self._on_clear_response(response)
+        )
+        dialog.present(self)
+
+    def _on_clear_response(self, response: str) -> None:
+        if response == "clear":
+            self._history.clear()
 
     def _on_row_activated(self, _listbox, row: Gtk.ListBoxRow) -> None:
         entry = getattr(row, "entry", None)
         if entry is not None:
-            self.emit("session-activated", entry.session_name)
+            self.emit(
+                "session-activated",
+                entry.session_name,
+                entry.folder_path,
+                entry.kind,
+            )

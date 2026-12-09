@@ -537,21 +537,32 @@ class WindowLifecycleMixin:
     def _on_session_opened(self, session: SessionItem, kind: str) -> None:
         """Record a connection in the history panel."""
         try:
-            self.connection_history.record(session.name, session.host or "", kind)
+            self.connection_history.record(
+                session.name, session.host or "", kind, session.folder_path
+            )
         except Exception as exc:
             self.logger.debug(f"Could not record connection history: {exc}")
 
-    def _on_history_session_activated(self, _panel, session_name: str) -> None:
-        """Re-open a session picked from the history panel."""
+    def _on_history_session_activated(
+        self, _panel, session_name: str, folder_path: str, kind: str
+    ) -> None:
+        """Re-open a session picked from the history panel, as SSH or SFTP."""
         session = next(
-            (item for item in self.session_store if item.name == session_name), None
+            (
+                item
+                for item in self.session_store
+                if item.name == session_name and item.folder_path == folder_path
+            ),
+            None,
         )
         if session is None:
             self.toast_overlay.add_toast(
                 Adw.Toast(title=_("This session no longer exists."))
             )
-            return
-        self._on_session_activated(session)
+        elif kind == "sftp":
+            self.tab_manager.create_sftp_tab(session)
+        else:
+            self._on_session_activated(session)
 
     def _on_session_activated(self, session: SessionItem) -> None:
         from .utils.security import validate_session_data

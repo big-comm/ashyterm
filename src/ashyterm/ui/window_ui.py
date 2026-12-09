@@ -171,6 +171,7 @@ class WindowUIBuilder:
         self._load_css("components.css")
         self._load_css("theme.gtkcss")
         self._load_css("chrome.gtkcss")
+        self._load_css("panels.gtkcss")
 
         # Deferred: not needed for initial window render
         def load_deferred_styles():
