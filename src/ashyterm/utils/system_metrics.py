@@ -6,14 +6,15 @@ Pure Python, no GTK imports. Collectors are blocking and meant to be driven by
 
 from __future__ import annotations
 
+import math
 import os
 import platform
 import re
 import shlex
 import subprocess
+import shutil
 import threading
 import time
-import shutil
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import (
@@ -28,8 +29,10 @@ from typing import (
     cast,
 )
 
+import psutil
+
 from .logger import get_logger
-from .platform import _read_os_release, get_command_builder
+from .platform import get_command_builder, read_os_release
 
 if TYPE_CHECKING:
     from ..sessions.models import SessionItem
@@ -46,8 +49,8 @@ _STARTUP_RETRY_ATTEMPTS = 120
 _FIRST_SAMPLE_SECONDS = 0.2
 
 # Remote script sentinels and the CPU sampling window used by the script.
-_BEGIN_SENTINEL = "@@ZM_BEGIN@@"
-_END_SENTINEL = "@@ZM_END@@"
+_BEGIN_SENTINEL = "@@ASHY_METRICS_BEGIN@@"
+_END_SENTINEL = "@@ASHY_METRICS_END@@"
 _REMOTE_SLEEP_SECONDS = 0.5
 _REMOTE_TIMEOUT_SECONDS = 10.0
 _MUX_CHECK_TIMEOUT_SECONDS = 3.0
@@ -201,10 +204,12 @@ def _chunks(text: Optional[str]) -> List[str]:
 
 
 def _to_float(value: Optional[str]) -> Optional[float]:
+    """A finite float, or None (``nan``/``inf`` from a remote host are noise)."""
     try:
-        return float((value or "").strip())
+        number = float((value or "").strip())
     except ValueError:
         return None
+    return number if math.isfinite(number) else None
 
 
 def parse_core_times(text: Optional[str]) -> List[Tuple[int, int]]:
@@ -291,11 +296,11 @@ def parse_df_disks(text: Optional[str]) -> Tuple[DiskInfo, ...]:
             continue
         if device in seen or mount.startswith(("/snap", "/var/snap")):
             continue
-        try:
-            percent = float(parts[4].rstrip("%"))
-            size = int(parts[1]) * 1024
-        except ValueError:
+        percent = _to_float(parts[4].rstrip("%"))
+        size = _to_int(parts[1])
+        if percent is None or size is None:
             continue
+        size *= 1024
         seen.add(device)
         disks.append(DiskInfo(mount, max(0.0, min(100.0, percent)), size))
     return tuple(disks)
@@ -415,45 +420,15 @@ def parse_temperature(text: Optional[str]) -> Optional[float]:
 # ---------------------------------------------------------------------------
 
 
-def _read_text(path: str) -> Optional[str]:
-    try:
-        return Path(path).read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return None
-
-
-def _parse_meminfo(text: Optional[str]) -> Tuple[Optional[int], Optional[int]]:
-    """Return ``(mem_used, mem_total)`` in bytes from /proc/meminfo text."""
-    if not text:
-        return None, None
-    total = available = None
-    for line in text.splitlines():
-        key, _sep, rest = line.partition(":")
-        if key not in ("MemTotal", "MemAvailable"):
-            continue
-        fields = rest.split()
-        if not fields:
-            continue
-        try:
-            kib = int(fields[0])
-        except ValueError:
-            continue
-        if key == "MemTotal":
-            total = kib * 1024
-        else:
-            available = kib * 1024
-    if total is None:
-        return None, None
-    if available is None:
-        return None, total
-    return max(0, total - min(available, total)), total
-
-
 def _read_cpu_info() -> Tuple[str, Optional[int]]:
     """``(model name, logical cores)`` from /proc/cpuinfo."""
     model = ""
     cores = 0
-    for line in (_read_text("/proc/cpuinfo") or "").splitlines():
+    try:
+        cpuinfo = Path("/proc/cpuinfo").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        cpuinfo = ""
+    for line in cpuinfo.splitlines():
         key, _sep, value = line.partition(":")
         key = key.strip()
         if key == "processor":
@@ -461,95 +436,6 @@ def _read_cpu_info() -> Tuple[str, Optional[int]]:
         elif key in ("model name", "Model", "Hardware") and not model:
             model = value.strip()
     return model, (cores or os.cpu_count())
-
-
-def _parse_swap(text: Optional[str]) -> Tuple[Optional[int], Optional[int]]:
-    """``(swap_used, swap_total)`` in bytes from /proc/meminfo text."""
-    total = free = None
-    for line in (text or "").splitlines():
-        key, _sep, rest = line.partition(":")
-        if key in ("SwapTotal", "SwapFree") and rest.split():
-            try:
-                kib = int(rest.split()[0])
-            except ValueError:
-                continue
-            if key == "SwapTotal":
-                total = kib * 1024
-            else:
-                free = kib * 1024
-    if not total or free is None:
-        return None, total
-    return max(0, total - free), total
-
-
-def _local_disks() -> Tuple[DiskInfo, ...]:
-    """Mounted block-device filesystems with usage (like ``df``)."""
-    lines = []
-    for line in (_read_text("/proc/mounts") or "").splitlines():
-        parts = line.split()
-        if len(parts) >= 2:
-            lines.append((parts[0], parts[1].replace("\\040", " ")))
-    seen = set()
-    disks: List[DiskInfo] = []
-    for device, mount in lines:
-        if not device.startswith("/dev/") or device.startswith("/dev/loop"):
-            continue
-        if device in seen or mount.startswith(("/snap", "/var/snap")):
-            continue
-        try:
-            st = os.statvfs(mount)
-        except OSError:
-            continue
-        used = (st.f_blocks - st.f_bfree) * st.f_frsize
-        usable = used + st.f_bavail * st.f_frsize
-        if usable <= 0:
-            continue
-        seen.add(device)
-        disks.append(
-            DiskInfo(
-                mount,
-                max(0.0, min(100.0, used * 100.0 / usable)),
-                st.f_blocks * st.f_frsize,
-            )
-        )
-    return tuple(disks)
-
-
-def _local_temperature() -> Optional[float]:
-    values = []
-    for zone in sorted(Path("/sys/class/thermal").glob("thermal_zone*/temp")):
-        text = _read_text(str(zone))
-        if text:
-            values.append(text.strip())
-    return parse_temperature(";".join(values))
-
-
-def _read_proc_snapshot() -> ProcSnapshot:
-    """Local equivalent of ``_PROC_AWK``."""
-    snapshot: ProcSnapshot = {}
-    try:
-        names = os.listdir("/proc")
-    except OSError:
-        return snapshot
-    for entry in names:
-        if not entry.isdigit():
-            continue
-        text = _read_text(f"/proc/{entry}/stat")
-        if not text:
-            continue
-        start, end = text.find("("), text.rfind(")")
-        if start < 0 or end < start:
-            continue
-        fields = text[end + 2 :].split()
-        try:
-            snapshot[int(entry)] = (
-                text[start + 1 : end],
-                int(fields[11]) + int(fields[12]),
-                int(fields[21]),
-            )
-        except (ValueError, IndexError):
-            continue
-    return snapshot
 
 
 def _local_gpu(nvidia_smi: str) -> Optional[GpuInfo]:
@@ -571,27 +457,38 @@ def _local_gpu(nvidia_smi: str) -> Optional[GpuInfo]:
     return parse_gpu(out)
 
 
-def _disk_percent(path: str) -> Optional[float]:
-    """Used share of the filesystem holding ``path``, or None when unknown."""
-    try:
-        st = os.statvfs(path)
-    except OSError:
-        return None
-    used = (st.f_blocks - st.f_bfree) * st.f_frsize
-    usable = used + st.f_bavail * st.f_frsize
-    if usable <= 0:
-        return None
-    return max(0.0, min(100.0, used * 100.0 / usable))
+def _local_disks() -> Tuple[DiskInfo, ...]:
+    """Mounted block-device filesystems with usage (like ``df``)."""
+    seen = set()
+    disks: List[DiskInfo] = []
+    for part in psutil.disk_partitions(all=False):
+        device, mount = part.device, part.mountpoint
+        if not device.startswith("/dev/") or device.startswith("/dev/loop"):
+            continue
+        if device in seen or mount.startswith(("/snap", "/var/snap")):
+            continue
+        try:
+            usage = psutil.disk_usage(mount)
+        except OSError:
+            continue
+        if usage.total <= 0:
+            continue
+        seen.add(device)
+        disks.append(DiskInfo(mount, usage.percent, usage.total))
+    return tuple(disks)
 
 
-def _read_uptime_seconds() -> Optional[int]:
-    uptime_text = _read_text("/proc/uptime")
-    if not uptime_text:
-        return None
+def _local_temperature() -> Optional[float]:
+    """Hottest reading of the first sensor group the machine reports."""
     try:
-        return int(float(uptime_text.split()[0]))
-    except (ValueError, IndexError):
+        groups = psutil.sensors_temperatures()
+    except (AttributeError, OSError):
         return None
+    for readings in groups.values():
+        values = [r.current for r in readings if r.current]
+        if values:
+            return max(values)
+    return None
 
 
 class LocalMetricsCollector:
@@ -602,90 +499,99 @@ class LocalMetricsCollector:
         self._kernel = uname.release
         self._hostname = uname.node
         self._arch = uname.machine
-        self._os_name = _read_os_release().get("PRETTY_NAME", "") or uname.system
-        self._cpu_model, self._cores = _read_cpu_info()
+        self._os_name = read_os_release().get("PRETTY_NAME", "") or uname.system
+        self._cpu_model, _cores = _read_cpu_info()
+        self._cores = psutil.cpu_count() or _cores
         self._nvidia_smi = shutil.which("nvidia-smi")
-        self._prev_cpu: Optional[Tuple[int, int]] = None
-        self._prev_cores: List[Tuple[int, int]] = []
+        self._primed = False
         self._prev_net: Optional[Tuple[int, int]] = None
         self._prev_net_time = 0.0
-        self._prev_procs: Optional[ProcSnapshot] = None
-        self._prev_procs_time = 0.0
+        self._procs: Dict[int, psutil.Process] = {}
         # Directory whose filesystem is reported; the UI follows the shell's cwd.
         self.disk_path = "/"
-        # Processes and GPU cost extra subprocesses: only when a view shows them.
+        # Processes and GPU cost extra work: only when a view shows them.
         self.detail = False
 
+    def _prime(self) -> None:
+        """psutil rates need a baseline: take one and wait a moment."""
+        psutil.cpu_percent(None)
+        psutil.cpu_percent(None, percpu=True)
+        self._read_net()
+        time.sleep(_FIRST_SAMPLE_SECONDS)
+        self._primed = True
+
+    def _read_net(self) -> Tuple[int, int]:
+        counters = psutil.net_io_counters()
+        self._prev_net = (counters.bytes_recv, counters.bytes_sent)
+        self._prev_net_time = time.monotonic()
+        return self._prev_net
+
+    def _net_rates(self) -> Tuple[Optional[float], Optional[float]]:
+        before, started = self._prev_net, self._prev_net_time
+        after = self._read_net()
+        return net_rate(before, after, self._prev_net_time - started)
+
     def _sample_processes(
-        self, mem_total: Optional[int]
+        self,
     ) -> Tuple[int, Tuple[ProcInfo, ...], Tuple[ProcInfo, ...]]:
-        """Top processes by *current* CPU (delta since the previous sample)."""
-        now = time.monotonic()
-        snapshot = _read_proc_snapshot()
-        if self._prev_procs is None:
-            # First detail sample: short baseline so CPU is not empty.
-            before, started = snapshot, now
+        """Top processes by *current* CPU (psutil keeps the per-process baseline)."""
+        first = not self._procs
+        live: Dict[int, psutil.Process] = {}
+        for proc in psutil.process_iter():
+            live[proc.pid] = self._procs.get(proc.pid, proc)
+        self._procs = live
+        if first:
+            for proc in live.values():
+                self._cpu_of(proc)
             time.sleep(_FIRST_SAMPLE_SECONDS)
-            snapshot = _read_proc_snapshot()
-            now = time.monotonic()
-        else:
-            before, started = self._prev_procs, self._prev_procs_time
-        self._prev_procs, self._prev_procs_time = snapshot, now
-        return top_processes(
-            before,
-            snapshot,
-            now - started,
-            os.sysconf("SC_CLK_TCK"),
-            os.sysconf("SC_PAGE_SIZE"),
-            mem_total,
-        )
+        rows: List[ProcInfo] = []
+        for proc in live.values():
+            try:
+                rows.append(
+                    ProcInfo(proc.name(), self._cpu_of(proc), proc.memory_percent())
+                )
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                continue
+        by_cpu = tuple(sorted(rows, key=lambda p: p.cpu, reverse=True)[:5])
+        by_mem = tuple(sorted(rows, key=lambda p: p.mem, reverse=True)[:5])
+        return len(live), by_cpu, by_mem
+
+    @staticmethod
+    def _cpu_of(proc: "psutil.Process") -> float:
+        try:
+            return proc.cpu_percent(None)
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            return 0.0
 
     def sample(self) -> SystemMetrics:
-        stat_text = _read_text("/proc/stat") or ""
-        current = parse_cpu_times(stat_text.splitlines()[0]) if stat_text else None
-        if self._prev_cpu is None and current is not None:
-            # First sample: take a short baseline so CPU and network rates
-            # show immediately.
-            self._prev_net = parse_net_dev(_read_text("/proc/net/dev"))
-            self._prev_net_time = time.monotonic()
-            self._prev_cores = parse_core_times(stat_text)
-            time.sleep(_FIRST_SAMPLE_SECONDS)
-            self._prev_cpu = current
-            stat_text = _read_text("/proc/stat") or ""
-            current = parse_cpu_times(stat_text.splitlines()[0]) if stat_text else None
-        cpu = cpu_percent_between(self._prev_cpu, current)
-        if current is not None:
-            self._prev_cpu = current
-        cores_now = parse_core_times(stat_text)
-        core_percents = core_percents_between(self._prev_cores, cores_now)
-        self._prev_cores = cores_now
+        if not self._primed:
+            self._prime()
+        cpu = psutil.cpu_percent(None)
+        core_percents = tuple(psutil.cpu_percent(None, percpu=True))
+        rx_bps, tx_bps = self._net_rates()
 
-        now = time.monotonic()
-        net = parse_net_dev(_read_text("/proc/net/dev"))
-        rx_bps, tx_bps = net_rate(self._prev_net, net, now - self._prev_net_time)
-        self._prev_net, self._prev_net_time = net, now
-
-        meminfo = _read_text("/proc/meminfo")
-        mem_used, mem_total = _parse_meminfo(meminfo)
-        swap_used, swap_total = _parse_swap(meminfo)
+        memory = psutil.virtual_memory()
+        swap = psutil.swap_memory()
+        mem_used = max(0, memory.total - min(memory.available, memory.total))
 
         disk_path = self.disk_path if os.path.isdir(self.disk_path) else "/"
-        disk_percent = _disk_percent(disk_path)
-        disk_mount = _mount_point(disk_path)
-        uptime = _read_uptime_seconds()
+        try:
+            disk_percent: Optional[float] = psutil.disk_usage(disk_path).percent
+        except OSError:
+            disk_percent = None
 
         procs_total: Optional[int] = None
         top_cpu: Tuple[ProcInfo, ...] = ()
         top_mem: Tuple[ProcInfo, ...] = ()
         gpu: Optional[GpuInfo] = None
         if self.detail:
-            total, top_cpu, top_mem = self._sample_processes(mem_total)
+            total, top_cpu, top_mem = self._sample_processes()
             procs_total = total or None
             if self._nvidia_smi:
                 gpu = _local_gpu(self._nvidia_smi)
         else:
             # A stale baseline would average CPU over a long gap.
-            self._prev_procs = None
+            self._procs = {}
 
         return SystemMetrics(
             os_name=self._os_name,
@@ -693,17 +599,17 @@ class LocalMetricsCollector:
             hostname=self._hostname,
             cpu_percent=cpu,
             mem_used=mem_used,
-            mem_total=mem_total,
+            mem_total=memory.total,
             disk_percent=disk_percent,
-            disk_mount=disk_mount,
-            uptime_seconds=uptime,
+            disk_mount=_mount_point(disk_path),
+            uptime_seconds=int(time.time() - psutil.boot_time()),
             latency_ms=None,
             arch=self._arch,
             cpu_model=self._cpu_model,
             cores=self._cores,
-            load=parse_loadavg(_read_text("/proc/loadavg")),
-            swap_used=swap_used,
-            swap_total=swap_total,
+            load=os.getloadavg(),
+            swap_used=swap.used if swap.total else None,
+            swap_total=swap.total or None,
             core_percents=core_percents,
             net_rx_bps=rx_bps,
             net_tx_bps=tx_bps,
@@ -806,11 +712,10 @@ def _extract_fields(text: str) -> Dict[str, str]:
 def _to_int(value: Optional[str]) -> Optional[int]:
     if not value:
         return None
-    try:
-        number = int(float(value))
-    except ValueError:
+    number = _to_float(value)
+    if number is None or number < 0:
         return None
-    return number if number >= 0 else None
+    return int(number)
 
 
 def _parse_disk_percent(line: Optional[str]) -> Optional[float]:

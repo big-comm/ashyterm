@@ -13,7 +13,10 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING, Any, Dict, Optional, Tuple
 
-from gi.repository import GLib, GObject, Pango
+import gi
+
+gi.require_version("Vte", "3.91")
+from gi.repository import GLib, GObject, Pango, Vte
 
 from ..sessions.models import SessionItem
 from ..terminal.registry import LIVE_TERMINAL_STATUSES
@@ -28,6 +31,18 @@ if TYPE_CHECKING:
     from .widgets.status_bar import StatusBar
 
 POLL_INTERVAL_SECONDS = 3.0
+
+# VTE >= 0.78 reports the working directory as a termprop; older stacks only
+# have the deprecated getter and signal.
+HAS_TERMPROPS = hasattr(Vte, "TERMPROP_CURRENT_DIRECTORY_URI")
+
+
+def _directory_uri(terminal) -> str:
+    if HAS_TERMPROPS:
+        uri = terminal.ref_termprop_uri(Vte.TERMPROP_CURRENT_DIRECTORY_URI)
+        return uri.to_string() if uri is not None else ""
+    return terminal.get_current_directory_uri() or ""
+
 
 # (terminal id, terminal type, live)
 _Signature = Tuple[Optional[int], str, bool]
@@ -111,10 +126,16 @@ class StatusController:
         if terminal is None:
             return
         self._watched_terminal = terminal
-        self._watch_handlers = (
-            terminal.connect(
+        if HAS_TERMPROPS:
+            cwd_handler = terminal.connect(
+                "termprop-changed", self._on_termprop_changed
+            )
+        else:
+            cwd_handler = terminal.connect(
                 "current-directory-uri-changed", self._on_terminal_changed
-            ),
+            )
+        self._watch_handlers = (
+            cwd_handler,
             terminal.connect("notify::font-scale", self._on_terminal_changed),
         )
 
@@ -124,6 +145,10 @@ class StatusController:
         for handler in handlers:
             if GObject.signal_handler_is_connected(terminal, handler):
                 terminal.disconnect(handler)
+
+    def _on_termprop_changed(self, terminal, prop: str) -> None:
+        if prop == Vte.TERMPROP_CURRENT_DIRECTORY_URI:
+            self._on_terminal_changed(terminal)
 
     def _on_terminal_changed(self, terminal, *_args) -> None:
         if terminal is self._watched_terminal:
@@ -174,7 +199,9 @@ class StatusController:
 
         cached = self._metrics_cache.get(terminal_id) if live else None
         if cached is not None:
-            self.status_bar.set_metrics(cached)
+            # The bar only shows numbers that are still being refreshed
+            if self._metrics_wanted(kind):
+                self.status_bar.set_metrics(cached)
             self.monitor_panel.set_metrics(cached)
         elif terminal_id is not None:
             self._metrics_cache.pop(terminal_id, None)
@@ -204,7 +231,6 @@ class StatusController:
         if terminal is None:
             self.status_bar.set_terminal_info(None, None, None)
             return
-        encoding = terminal.get_encoding() or "UTF-8"
         font_size = None
         font = terminal.get_font()
         if font is not None and font.get_size() > 0:
@@ -216,13 +242,14 @@ class StatusController:
             shell = os.path.basename(os.environ.get("SHELL", "")) or None
             if shell:
                 shell = shell.capitalize()
-        self.status_bar.set_terminal_info(encoding, shell, font_size)
+        # VTE is UTF-8 only; the encoding is fixed
+        self.status_bar.set_terminal_info("UTF-8", shell, font_size)
 
     @staticmethod
     def _terminal_cwd(terminal) -> str:
         if terminal is None:
             return "/"
-        info = parse_directory_uri(terminal.get_current_directory_uri() or "")
+        info = parse_directory_uri(_directory_uri(terminal))
         return info.path if info and info.path else "/"
 
     def _sync_disk_path(self, terminal) -> None:
@@ -262,6 +289,8 @@ class StatusController:
             self._start_poller(self._signature, self._session)
         elif not wanted and self._poller is not None:
             self._stop_poller()
+            # Nothing refreshes the bar any more: do not leave old numbers on it
+            self.status_bar.set_metrics(None)
 
     def _terminal_alive(self, terminal_id: int) -> bool:
         info = self.window.terminal_manager.registry.get_terminal_info(terminal_id)
@@ -353,7 +382,8 @@ class StatusController:
             if len(self._metrics_cache) > 64:
                 self._metrics_cache.pop(next(iter(self._metrics_cache)))
             self._metrics_cache[terminal_id] = metrics
-        self.status_bar.set_metrics(metrics)
+        if self._metrics_wanted(signature[1]):
+            self.status_bar.set_metrics(metrics)
         self.monitor_panel.set_metrics(metrics)
         return GLib.SOURCE_REMOVE
 

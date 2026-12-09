@@ -1,5 +1,7 @@
 # ashyterm/ui/dialogs/preferences_dialog.py
 
+import weakref
+
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -20,6 +22,23 @@ from .base_dialog import create_mapped_combo_row
 
 
 _NOTIFY_ACTIVE = "notify::active"
+
+
+def _weak_handler(method, *args):
+    """Signal handler that does not keep ``method``'s object alive.
+
+    A lambda on a child widget that calls ``self.method`` makes a reference
+    cycle through GObject that Python never collects, so the closed dialog
+    would stay in memory. Calls ``method(*args, widget)`` while it lives.
+    """
+    method_ref = weakref.WeakMethod(method)
+
+    def handler(widget, *_pspec):
+        bound = method_ref()
+        if bound is not None:
+            bound(*args, widget)
+
+    return handler
 
 
 class PreferencesDialog(Adw.PreferencesWindow):
@@ -99,6 +118,9 @@ class PreferencesDialog(Adw.PreferencesWindow):
             lambda r, _: self._on_setting_changed(setting_key, r.get_active()),
         )
         return row
+
+    def _on_switch_row_changed(self, setting_key: str, row: Adw.SwitchRow) -> None:
+        self._on_setting_changed(setting_key, row.get_active())
 
     def _setup_appearance_page(self) -> None:
         page = Adw.PreferencesPage(
@@ -199,7 +221,7 @@ class PreferencesDialog(Adw.PreferencesWindow):
         status_bar_row.set_active(self.settings_manager.get("status_bar_visible", True))
         status_bar_row.connect(
             _NOTIFY_ACTIVE,
-            lambda r, _: self._on_setting_changed("status_bar_visible", r.get_active()),
+            _weak_handler(self._on_switch_row_changed, "status_bar_visible"),
         )
         misc_group.add(status_bar_row)
 

@@ -224,7 +224,7 @@ def ensure_directory_exists(directory: Union[str, Path], mode: int = 0o755) -> b
         raise ConfigError(f"Failed to create directory: {directory}")
 
 
-def _read_os_release() -> Dict[str, str]:
+def read_os_release() -> Dict[str, str]:
     """Read /etc/os-release as a key/value mapping (empty when unavailable)."""
     data: Dict[str, str] = {}
     try:

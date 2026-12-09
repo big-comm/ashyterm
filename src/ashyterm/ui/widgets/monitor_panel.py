@@ -9,14 +9,13 @@ panel's expand button opens.
 from __future__ import annotations
 
 from collections import deque
-from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Deque, Iterable, List, Optional, Tuple
 
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gtk
+from gi.repository import Adw, Gtk
 
 from ...utils.icons import icon_image
 from ...utils.translation_utils import _
@@ -25,25 +24,8 @@ from ..dialogs.base_dialog import close_on_escape
 if TYPE_CHECKING:
     from ...utils.system_metrics import SystemMetrics
 
-_CSS_FILE = Path(__file__).parent.parent.parent / "data" / "styles" / "panels.gtkcss"
-_css_loaded = False
 HISTORY_LEN = 60
 PROCESS_ROWS = 5
-
-
-def _ensure_css() -> None:
-    global _css_loaded
-    if _css_loaded:
-        return
-    display = Gdk.Display.get_default()
-    if display is None or not _CSS_FILE.exists():
-        return
-    provider = Gtk.CssProvider()
-    provider.load_from_path(str(_CSS_FILE))
-    Gtk.StyleContext.add_provider_for_display(
-        display, provider, Gtk.STYLE_PROVIDER_PRIORITY_USER + 10
-    )
-    _css_loaded = True
 
 
 def _waiting_text() -> str:
@@ -468,7 +450,6 @@ class MonitorView(Gtk.Box):
 
     def __init__(self, wide: bool, history: _History, record: bool = True):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
-        _ensure_css()
         self._wide = wide
         self._history = history
         # Only one view appends samples to the shared history.
@@ -733,7 +714,6 @@ class MonitorPanel(Gtk.Box):
 
     def __init__(self):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        _ensure_css()
         self.add_css_class("ashy-monitor-panel")
         # Called when the expanded window opens/closes (the controller then
         # starts or stops collecting the extra "detail" metrics).
