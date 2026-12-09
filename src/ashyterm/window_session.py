@@ -1,8 +1,9 @@
 # ashyterm/window_session.py
 """Window side of the session snapshot: restore on start, decide on close."""
 
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Any, Optional, Set
 
+from .ptyd.shell import forget_screens
 from .state.session_autosave import close_keeps_session
 
 if TYPE_CHECKING:
@@ -33,6 +34,7 @@ class WindowSessionMixin:
         saved_windows = autosaver.claim_restore()
         if saved_windows is None:
             return False
+        forget_screens(_ptyd_sessions(saved_windows))
         restored = bool(saved_windows) and self.state_manager.restore_window(
             saved_windows[0]
         )
@@ -82,3 +84,13 @@ class WindowSessionMixin:
             getattr(self, "_session_close_response", None),
         )
         autosaver.close_last_window(keep)
+
+
+def _ptyd_sessions(node: Any) -> Set[str]:
+    """Every daemon session a saved window state names."""
+    if isinstance(node, list):
+        return set().union(*map(_ptyd_sessions, node))
+    if not isinstance(node, dict):
+        return set()
+    found = {node["ptyd_session"]} if isinstance(node.get("ptyd_session"), str) else set()
+    return found.union(*map(_ptyd_sessions, node.values()))

@@ -4,7 +4,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Callable, List
+from pathlib import PurePosixPath
+from typing import TYPE_CHECKING, Callable, List, Optional, Set, Tuple
 
 import gi
 
@@ -28,16 +29,20 @@ ACTION_PREFIX = ">"
 
 @dataclass
 class PaletteEntry:
-    kind: str  # "session" | "layout" | "command" | "action" | "setting"
+    kind: str  # "tab" | "session" | "layout" | "command" | "action" | "setting"
     title: str
     subtitle: str
     icon_name: str
     activate: Callable[[], None]
     accel: str = ""
+    note: str = ""  # shown where the accelerator goes, for entries without one
+    color: str = ""  # CSS color of the tab, shown as a dot
+    tag: str = ""  # tab group name, shown as a chip in tag_color
+    tag_color: str = ""
 
     @property
     def haystack(self) -> str:
-        return f"{self.title} {self.subtitle}".casefold()
+        return f"{self.title} {self.subtitle} {self.tag}".casefold()
 
 
 # Window/app actions exposed in the palette: (action_name, label, category, prefix)
@@ -133,14 +138,39 @@ def _preferences_entries(window: "CommTerminalWindow") -> List[PaletteEntry]:
     return entries
 
 
+# (row title, page title, page name) of every preference row, read once.
+_preference_rows: Optional[List[Tuple[str, str, str]]] = None
+
+
 def _individual_preference_entries(window, open_page) -> List[PaletteEntry]:
-    """One entry per preference row, found by walking a throwaway dialog.
+    """One entry per preference row.
 
     Searching "blur" or "scrollback" then jumps to the page that holds it.
     """
+    global _preference_rows
+    if _preference_rows is None:
+        _preference_rows = _index_preference_rows(window)
+    return [
+        PaletteEntry(
+            kind="setting",
+            title=title,
+            subtitle=_("Preferences") + " › " + page_title,
+            icon_name="preferences-system-symbolic",
+            activate=lambda n=page_name: open_page(n),
+        )
+        for title, page_title, page_name in _preference_rows
+    ]
+
+
+def _index_preference_rows(window) -> List[Tuple[str, str, str]]:
+    """Walk a throwaway PreferencesDialog for its rows.
+
+    Building the dialog costs more than the palette itself, so this runs once
+    per process rather than on every palette opening.
+    """
     from .dialogs import PreferencesDialog
 
-    found: List[PaletteEntry] = []
+    found: List[Tuple[str, str, str]] = []
     try:
         dialog = PreferencesDialog(window, window.settings_manager)
 
@@ -150,15 +180,7 @@ def _individual_preference_entries(window, open_page) -> List[PaletteEntry]:
             elif isinstance(widget, Adw.PreferencesRow) and page is not None:
                 title = widget.get_title()
                 if title:
-                    found.append(
-                        PaletteEntry(
-                            kind="setting",
-                            title=title,
-                            subtitle=_("Preferences") + " › " + page.get_title(),
-                            icon_name="preferences-system-symbolic",
-                            activate=lambda n=page.get_name(): open_page(n),
-                        )
-                    )
+                    found.append((title, page.get_title(), page.get_name()))
             child = widget.get_first_child()
             while child is not None:
                 walk(child, page)
@@ -173,6 +195,40 @@ def _individual_preference_entries(window, open_page) -> List[PaletteEntry]:
             f"Preference row index unavailable: {exc}"
         )
     return found
+
+
+def _tab_entries(window: "CommTerminalWindow") -> List[PaletteEntry]:
+    """The window's open tabs; activating one switches to it."""
+    tab_manager = window.tab_manager
+    entries = []
+    for tab in tab_manager.tabs:
+        session = tab.session_item
+        group = tab_manager.group_manager.get_group_for_tab(tab_manager.get_tab_id(tab))
+        label = tab.label_widget.get_text()
+        if tab._is_local:
+            # A local tab is named after its directory; the folder name tells
+            # tabs apart faster than paths sharing a long prefix.
+            title = PurePosixPath(label).name or label
+            subtitle = label if title != label else ""
+            icon_name = "utilities-terminal-symbolic"
+        else:
+            title = label
+            subtitle = session.get_connection_string()
+            icon_name = "network-server-symbolic"
+        entries.append(
+            PaletteEntry(
+                kind="tab",
+                title=title,
+                subtitle=subtitle,
+                icon_name=icon_name,
+                activate=lambda t=tab: tab_manager.set_active_tab(t),
+                note=_("Current tab") if tab is tab_manager.active_tab else "",
+                color=session.tab_color or "",
+                tag=group.name if group else "",
+                tag_color=group.color if group else "",
+            )
+        )
+    return entries
 
 
 def _session_entries(window: "CommTerminalWindow") -> List[PaletteEntry]:
@@ -240,7 +296,7 @@ def _saved_command_entries(window: "CommTerminalWindow") -> List[PaletteEntry]:
 
 
 def build_entries(window: "CommTerminalWindow") -> List[PaletteEntry]:
-    entries = _session_entries(window) + _layout_entries(window)
+    entries = _tab_entries(window) + _session_entries(window) + _layout_entries(window)
     try:
         entries.extend(_saved_command_entries(window))
     except Exception as exc:
@@ -253,19 +309,30 @@ def build_entries(window: "CommTerminalWindow") -> List[PaletteEntry]:
     return entries
 
 
-_KIND_ORDER = {"session": 0, "layout": 1, "command": 2, "action": 3, "setting": 4}
+_KIND_ORDER = {
+    "tab": 0,
+    "session": 1,
+    "layout": 2,
+    "command": 3,
+    "action": 4,
+    "setting": 5,
+}
+
+
+def query_terms(query: str) -> Tuple[Optional[Set[str]], List[str]]:
+    """The kinds a prefix restricts the query to, and its casefolded words."""
+    query = query.strip()
+    kinds = None
+    if query.startswith(SESSION_PREFIX):
+        kinds, query = {"tab", "session", "layout"}, query[1:]
+    elif query.startswith(ACTION_PREFIX):
+        kinds, query = {"action", "setting"}, query[1:]
+    return kinds, query.casefold().split()
 
 
 def filter_entries(entries: List[PaletteEntry], query: str) -> List[PaletteEntry]:
     """Every word of the query must match; grouped by kind, title prefixes first."""
-    query = query.strip()
-    kinds = None
-    if query.startswith(SESSION_PREFIX):
-        kinds, query = {"session", "layout"}, query[1:]
-    elif query.startswith(ACTION_PREFIX):
-        kinds, query = {"action", "setting"}, query[1:]
-    terms = query.casefold().split()
-
+    kinds, terms = query_terms(query)
     matched = []
     for index, entry in enumerate(entries):
         if kinds and entry.kind not in kinds:

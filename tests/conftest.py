@@ -13,7 +13,7 @@ import sys
 import tempfile
 from unittest.mock import MagicMock
 
-# Sandbox HOME / XDG_CONFIG_HOME / XDG_CACHE_HOME to a throwaway directory
+# Sandbox HOME and the XDG config, cache and state homes to a throwaway directory
 # BEFORE any ashyterm module is imported. Several ashyterm modules read
 # these at import time (ConfigPaths, PlatformInfo) and cache the result
 # in module-level singletons — if the real user config dir ever leaks in,
@@ -23,10 +23,15 @@ _test_home = tempfile.mkdtemp(prefix="ashyterm-tests-")
 os.environ["HOME"] = _test_home
 os.environ["XDG_CONFIG_HOME"] = os.path.join(_test_home, "config")
 os.environ["XDG_CACHE_HOME"] = os.path.join(_test_home, "cache")
+os.environ["XDG_STATE_HOME"] = os.path.join(_test_home, "state")
 os.environ.pop("XDG_DATA_HOME", None)
 os.makedirs(os.environ["XDG_CONFIG_HOME"], exist_ok=True)
 os.makedirs(os.environ["XDG_CACHE_HOME"], exist_ok=True)
 atexit.register(lambda: shutil.rmtree(_test_home, ignore_errors=True))
+
+# Tests assert the English source strings, whatever language the host runs.
+os.environ["LANGUAGE"] = "C"
+os.environ["LC_ALL"] = "C.UTF-8"
 
 # Add src directory to Python path - MUST be first to override system packages
 src_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src"))

@@ -139,7 +139,11 @@ class TestSessionLookup:
 
         assert out == "LOCAL"
         mgr.terminal_manager.create_local_terminal.assert_called_once_with(
-            session=target, title="Title", working_directory="/tmp", kept_session=None
+            session=target,
+            title="Title",
+            working_directory="/tmp",
+            kept_session=None,
+            restore_session=None,
         )
 
     def test_local_rejoins_its_kept_shell(self):
@@ -153,12 +157,16 @@ class TestSessionLookup:
         ctrl.create_terminal_from_session("local", "shell", "Title", "/tmp", None, "ab12cd34")
 
         mgr.terminal_manager.create_local_terminal.assert_called_once_with(
-            session=target, title="Title", working_directory="/tmp", kept_session=kept
+            session=target,
+            title="Title",
+            working_directory="/tmp",
+            kept_session=kept,
+            restore_session=None,
         )
         # Taken: the window won't open a second tab for it; the other remains.
         assert mgr.terminal_manager.parent_window._kept_sessions == {"ffff0000": other}
 
-    def test_gone_shell_starts_anew(self):
+    def test_gone_shell_restores_its_screen(self):
         target = _FakeSession("shell", "local")
         mgr = _make_manager(sessions=[target])
         mgr.terminal_manager.parent_window._kept_sessions = {}
@@ -166,8 +174,13 @@ class TestSessionLookup:
 
         ctrl.create_terminal_from_session("local", "shell", "Title", "/tmp", None, "deadbeef")
 
+        # The daemon lost the shell (a restart): a new one starts with its saved screen.
         mgr.terminal_manager.create_local_terminal.assert_called_once_with(
-            session=target, title="Title", working_directory="/tmp", kept_session=None
+            session=target,
+            title="Title",
+            working_directory="/tmp",
+            kept_session=None,
+            restore_session="deadbeef",
         )
 
 

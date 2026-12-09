@@ -572,12 +572,15 @@ class TerminalManager(SSHLifecycleMixin, URLHandlerMixin):
         execute_command: Optional[str] = None,
         close_after_execute: bool = False,
         kept_session: Optional[dict] = None,
+        restore_session: Optional[str] = None,
     ) -> Any:
         terminal = self._get_or_create_terminal()
         if not terminal:
             raise TerminalCreationError("base terminal creation failed", "local")
-        # Join a shell the PTY daemon kept, instead of starting one.
+        # Join a shell the PTY daemon kept, instead of starting one; or start
+        # one with the saved screen of a session lost to a restart.
         terminal._ptyd_reattach = kept_session
+        terminal._ptyd_restore = restore_session
 
         identifier = session if session else title
         terminal_id = self.registry.register_terminal(terminal, "local", identifier)

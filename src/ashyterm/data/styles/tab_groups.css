@@ -53,3 +53,25 @@
 .custom-tab-button.in-group + .custom-tab-button.in-group {
     margin-left: 0;
 }
+
+/* ── Command palette: tab color dot and group chip ─────────── */
+.palette-tab-dot {
+    min-width: 8px;
+    min-height: 8px;
+    border-radius: 50%;
+    box-shadow: 0 0 0 1px alpha(@window_bg_color, 0.9);
+}
+
+.tab-group-chip.palette-chip {
+    border-radius: 8px;
+    margin-top: 0;
+    min-height: 0;
+    padding: 2px 8px;
+}
+
+.tab-group-chip.palette-chip.unnamed {
+    min-width: 10px;
+    min-height: 10px;
+    padding: 0;
+    border-radius: 50%;
+}

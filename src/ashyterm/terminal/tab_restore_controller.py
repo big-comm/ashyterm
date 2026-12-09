@@ -223,7 +223,11 @@ class TabRestoreController:
         window = self.manager.terminal_manager.parent_window
         kept = getattr(window, "_kept_sessions", {}).pop(ptyd_session, None) if ptyd_session else None
         return self.manager.terminal_manager.create_local_terminal(
-            session=session, title=title, working_directory=working_dir, kept_session=kept
+            session=session,
+            title=title,
+            working_directory=working_dir,
+            kept_session=kept,
+            restore_session=None if kept else ptyd_session,
         )
 
     def recreate_paned_node(self, node: dict) -> Optional[Gtk.Widget]:

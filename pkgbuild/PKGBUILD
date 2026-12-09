@@ -44,7 +44,7 @@ pkgver=$(date +%y.%m.%d)
 pkgrel=$(date +%H%M)
 
 arch=('any')
-license=('MIT')
+license=('MIT' 'GPL-3.0-only')
 url="https://github.com/big-comm/${pkgname}"
 source=("git+${url}.git")
 md5sums=('SKIP')
