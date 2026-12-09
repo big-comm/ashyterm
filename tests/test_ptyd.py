@@ -251,7 +251,8 @@ def test_shutdown_saves_open_screens(daemon_process):
     proc.wait(timeout=5)
 
     saved = screens.load(kept)
-    assert saved is not None and b"kept-2" in saved["screen"]
+    assert saved is not None
+    assert b"kept-2" in saved["screen"]
     assert saved["cwd"] == "/"
     assert screens.load(closed) is None, "a closed tab is not to come back"
     screens.remove(kept)
@@ -272,7 +273,8 @@ def restore(path, screen, command, marker=b"$ ", resume=()):
 def test_restored_command_waits_for_enter(daemon):
     marker = daemon.parent / "ran"  # short: a wrapped command line would split the echo
     sock, output = restore(daemon, b"old-output\r\n", ["touch", str(marker)], f"touch {marker}".encode())
-    assert b"old-output" in output and b"restored-note" in output
+    assert b"old-output" in output
+    assert b"restored-note" in output
     assert screens.load("0123abcd") is None, "the saved screen is used once"
     time.sleep(0.3)
     assert not marker.exists()
@@ -301,7 +303,7 @@ def test_restored_screen_leaves_full_screen_program(daemon, screen, leaves_alter
 
 
 def test_resumed_agent_drops_old_frames(daemon):
-    sock, output = restore(daemon, b"old-agent-frame", ["agent"], b"restored-note", resume=["true"])
+    sock, output = restore(daemon, b"old-agent-frame", ["agent"], b"restored-note", resume=["claude", "--resume", "0f8e6c1a-3b2d-4c5e-9f70-1a2b3c4d5e6f"])
     sock.close()
     assert b"old-agent-frame" not in output
 
