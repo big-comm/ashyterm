@@ -29,6 +29,10 @@ os.makedirs(os.environ["XDG_CONFIG_HOME"], exist_ok=True)
 os.makedirs(os.environ["XDG_CACHE_HOME"], exist_ok=True)
 atexit.register(lambda: shutil.rmtree(_test_home, ignore_errors=True))
 
+# Tests assert the English source strings, whatever language the host runs.
+os.environ["LANGUAGE"] = "C"
+os.environ["LC_ALL"] = "C.UTF-8"
+
 # Add src directory to Python path - MUST be first to override system packages
 src_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src"))
 if src_path in sys.path:
