@@ -30,6 +30,13 @@ def _stub_attention_settings(tab_manager, sound="none", color=""):
     return tab_manager
 
 
+@pytest.fixture(autouse=True)
+def _no_desktop_notice(monkeypatch):
+    """Keep the dock count and notifications off the session bus."""
+    monkeypatch.setattr("ashyterm.terminal.tabs.publish_attention_count", MagicMock())
+    monkeypatch.setattr("ashyterm.terminal.tabs.withdraw_task_notification", MagicMock())
+
+
 # Vte.ProgressHint values other than INACTIVE all mean "still working".
 PROGRESS_HINT_ACTIVE = 1
 PROGRESS_HINT_ERROR = 2
@@ -57,6 +64,7 @@ def test_background_terminal_bell_marks_tab_until_visited() -> None:
     page = object()
     tab_widget = MagicMock()
     tab_widget.label_widget = MagicMock()
+    tab_widget.has_css_class.return_value = False
     tab_manager = TabManager.__new__(TabManager)
     tab_manager.active_tab = MagicMock()
     tab_manager._find_tab_for_page = MagicMock(return_value=tab_widget)
@@ -67,9 +75,10 @@ def test_background_terminal_bell_marks_tab_until_visited() -> None:
     tab_widget.add_css_class.assert_called_once_with(ATTENTION_CSS_CLASS)
 
 
-def test_activating_tab_clears_attention() -> None:
+def _activate(window_active: bool) -> MagicMock:
     previous_tab = MagicMock()
     target_tab = MagicMock()
+    target_tab.get_root.return_value.is_active.return_value = window_active
     page = MagicMock()
     tab_manager = TabManager.__new__(TabManager)
     tab_manager.active_tab = previous_tab
@@ -82,8 +91,17 @@ def test_activating_tab_clears_attention() -> None:
     tab_manager._get_terminal_to_focus = MagicMock(return_value=None)
 
     tab_manager.set_active_tab(target_tab)
+    return target_tab
 
+
+def test_activating_tab_clears_attention() -> None:
+    target_tab = _activate(window_active=True)
     target_tab.remove_css_class.assert_called_once_with(ATTENTION_CSS_CLASS)
+
+
+def test_unfocused_activation_keeps_attention() -> None:
+    target_tab = _activate(window_active=False)
+    target_tab.remove_css_class.assert_not_called()
 
 
 # ── OSC 9;4 progress tracking ──────────────────────────────
@@ -225,6 +243,7 @@ class TestTitleActivityTracker:
 def test_background_tab_marked_when_spinner_stops() -> None:
     tab_widget = MagicMock()
     tab_widget.label_widget = MagicMock()
+    tab_widget.has_css_class.return_value = False
     tab_manager = TabManager.__new__(TabManager)
     tab_manager.active_tab = MagicMock()
     tab_manager._find_tab_for_page = MagicMock(return_value=tab_widget)
@@ -281,6 +300,7 @@ class TestTermpropAttention:
 
         tab_widget = MagicMock()
         tab_widget.label_widget = MagicMock()
+        tab_widget.has_css_class.return_value = False
         tab_manager = self._tab_manager(tab_widget)
 
         terminal = self._terminal(PROGRESS_HINT_ACTIVE)
@@ -300,6 +320,7 @@ class TestTermpropAttention:
 
         tab_widget = MagicMock()
         tab_widget.label_widget = MagicMock()
+        tab_widget.has_css_class.return_value = False
         tab_manager = self._tab_manager(tab_widget)
 
         terminal = self._terminal(PROGRESS_HINT_ACTIVE)
@@ -320,6 +341,7 @@ class TestTermpropAttention:
 
         tab_widget = MagicMock()
         tab_widget.label_widget = MagicMock()
+        tab_widget.has_css_class.return_value = False
         tab_manager = self._tab_manager(tab_widget)
 
         tab_manager._on_terminal_termprop_changed(
@@ -334,6 +356,7 @@ class TestTermpropAttention:
 
         tab_widget = MagicMock()
         tab_widget.label_widget = MagicMock()
+        tab_widget.has_css_class.return_value = False
         tab_manager = self._tab_manager(tab_widget)
         tab_manager._title_attention = TitleActivityTracker()
 
@@ -355,6 +378,7 @@ class TestTermpropAttention:
 
         tab_widget = MagicMock()
         tab_widget.label_widget = MagicMock()
+        tab_widget.has_css_class.return_value = False
         tab_manager = self._tab_manager(tab_widget)
         tab_manager.active_tab = tab_widget
 
@@ -431,9 +455,11 @@ def test_split_panes_wire_their_terminal():
 def _attention_manager(sound="none", color=""):
     tab_widget = MagicMock()
     tab_widget.label_widget = MagicMock()
+    tab_widget.has_css_class.return_value = False
     tab_manager = TabManager.__new__(TabManager)
     tab_manager.active_tab = MagicMock()
     tab_manager._find_tab_for_page = MagicMock(return_value=tab_widget)
+    tab_manager.get_tab_id = MagicMock(return_value="tab-1")
     tab_manager.terminal_manager = MagicMock()
     tab_manager.terminal_manager.settings_manager.get = MagicMock(
         side_effect=lambda key, default=None: {
@@ -448,7 +474,7 @@ def test_attention_plays_the_configured_sound() -> None:
     tab_manager, _tab = _attention_manager(sound="bell")
 
     with patch("ashyterm.terminal.tabs.play_notification_sound") as play:
-        tab_manager._mark_attention_for_terminal(
+        tab_manager.mark_attention(
             SimpleNamespace(ashy_parent_page=object())
         )
 
@@ -461,7 +487,7 @@ def test_attention_on_active_tab_plays_nothing() -> None:
     tab_manager.active_tab = tab_widget
 
     with patch("ashyterm.terminal.tabs.play_notification_sound") as play:
-        tab_manager._mark_attention_for_terminal(
+        tab_manager.mark_attention(
             SimpleNamespace(ashy_parent_page=object())
         )
 
@@ -475,7 +501,7 @@ def test_configured_color_is_applied_before_flashing() -> None:
     with patch("ashyterm.terminal.tabs.play_notification_sound"), patch(
         "ashyterm.terminal.tabs._apply_attention_color_impl"
     ) as apply_color:
-        tab_manager._mark_attention_for_terminal(
+        tab_manager.mark_attention(
             SimpleNamespace(ashy_parent_page=object())
         )
 
@@ -490,3 +516,109 @@ def test_circle_spinner_then_idle_fires_once() -> None:
     assert tracker.update("t1", CC_238_WORKING) is False
     assert tracker.update("t1", CC_238_WORKING_2) is False
     assert tracker.update("t1", CC_238_DONE) is True
+
+
+def _window(active: bool) -> MagicMock:
+    window = MagicMock()
+    window.is_active.return_value = active
+    return window
+
+
+def test_unfocused_active_tab_sends_notification() -> None:
+    tab_manager, tab_widget = _attention_manager()
+    tab_manager.active_tab = tab_widget
+    tab_widget.get_root.return_value = _window(active=False)
+    tab_widget.label_widget.get_text.return_value = "build"
+
+    with patch("ashyterm.terminal.tabs.send_task_notification") as notify:
+        tab_manager.mark_attention(SimpleNamespace(ashy_parent_page=object()))
+
+    tab_widget.add_css_class.assert_called_once_with(ATTENTION_CSS_CLASS)
+    notify.assert_called_once_with("tab-1", "build", None)
+
+
+def test_focused_window_gets_no_notification() -> None:
+    tab_manager, tab_widget = _attention_manager()
+    tab_widget.get_root.return_value = _window(active=True)
+
+    with patch("ashyterm.terminal.tabs.send_task_notification") as notify:
+        tab_manager.mark_attention(SimpleNamespace(ashy_parent_page=object()))
+
+    tab_widget.add_css_class.assert_called_once_with(ATTENTION_CSS_CLASS)
+    notify.assert_not_called()
+
+
+def test_dock_count_sums_every_window(monkeypatch) -> None:
+    from ashyterm.terminal import task_notice
+
+    def tab(flagged: bool) -> MagicMock:
+        widget = MagicMock()
+        widget.has_css_class.side_effect = lambda name: (
+            flagged and name == ATTENTION_CSS_CLASS
+        )
+        return widget
+
+    windows = [
+        SimpleNamespace(tab_manager=SimpleNamespace(tabs=[tab(True), tab(False)])),
+        SimpleNamespace(tab_manager=SimpleNamespace(tabs=[tab(True)])),
+        SimpleNamespace(),  # a window without tabs, such as a dialog
+    ]
+    app = MagicMock()
+    app.get_windows.return_value = windows
+    app.get_dbus_connection.return_value.is_closed.return_value = False
+    monkeypatch.setattr(task_notice.Gio.Application, "get_default", lambda: app)
+    monkeypatch.setattr(task_notice, "_published_count", 0)
+
+    task_notice.publish_attention_count()
+    task_notice.publish_attention_count()
+
+    # Unity LauncherEntry: Update(app_uri, {count, count-visible}).
+    emit = app.get_dbus_connection.return_value.emit_signal
+    emit.assert_called_once()
+    _bus_name, _path, interface, member, payload = emit.call_args.args
+    assert (interface, member) == ("com.canonical.Unity.LauncherEntry", "Update")
+    assert payload.unpack() == (
+        "application://org.communitybig.ashyterm.desktop",
+        {"count": 2, "count-visible": True},
+    )
+
+
+def test_second_source_repeats_nothing() -> None:
+    tab_manager, tab_widget = _attention_manager(sound="bell")
+    tab_widget.has_css_class.return_value = True
+    tab_widget.get_root.return_value = _window(active=False)
+
+    with patch("ashyterm.terminal.tabs.play_notification_sound") as play, patch(
+        "ashyterm.terminal.tabs.send_task_notification"
+    ) as notify:
+        tab_manager.mark_attention(SimpleNamespace(ashy_parent_page=object()))
+
+    play.assert_not_called()
+    notify.assert_not_called()
+
+
+def test_long_command_detail_replaces_text() -> None:
+    tab_manager, tab_widget = _attention_manager(sound="bell")
+    tab_widget.has_css_class.return_value = True
+    tab_widget.get_root.return_value = _window(active=False)
+    tab_widget.label_widget.get_text.return_value = "build"
+
+    with patch("ashyterm.terminal.tabs.play_notification_sound") as play, patch(
+        "ashyterm.terminal.tabs.send_task_notification"
+    ) as notify:
+        tab_manager.mark_attention(
+            SimpleNamespace(ashy_parent_page=object()), "build, 2 min"
+        )
+
+    play.assert_not_called()
+    notify.assert_called_once_with("tab-1", "build", "build, 2 min")
+
+
+def test_clearing_withdraws_notification() -> None:
+    tab_manager, tab_widget = _attention_manager()
+
+    with patch("ashyterm.terminal.tabs.withdraw_task_notification") as withdraw:
+        tab_manager.clear_attention(tab_widget)
+
+    tab_widget.remove_css_class.assert_called_once_with(ATTENTION_CSS_CLASS)
+    withdraw.assert_called_once_with("tab-1")

@@ -19,6 +19,7 @@ from .settings.config import (
 )
 from .ptyd.shell import KEEP_SCREEN_SETTING, keep_screens, screens_kept
 from .settings.manager import SettingsManager, get_settings_manager
+from .terminal.task_notice import SHOW_TAB_ACTION, tab_managers
 from .utils.logger import get_logger
 from .utils.translation_utils import _
 from .cli_parser import CliArgParser
@@ -229,6 +230,9 @@ class CommTerminalApp(Adw.Application):
                 action = Gio.SimpleAction.new(action_name, None)
                 action.connect("activate", callback)
                 self.add_action(action)
+            show_tab = Gio.SimpleAction.new(SHOW_TAB_ACTION, GLib.VariantType.new("s"))
+            show_tab.connect("activate", self._on_show_tab_action)
+            self.add_action(show_tab)
         except Exception as e:
             self.logger.error(f"Failed to setup actions: {e}")
 
@@ -302,6 +306,16 @@ class CommTerminalApp(Adw.Application):
 
     def _on_command_line(self, app, command_line):
         return self.do_command_line(command_line)
+
+    def _on_show_tab_action(self, _action, tab_id: GLib.Variant) -> None:
+        """Bring up the window and tab a task notification was sent for."""
+        for tab_manager in tab_managers(self):
+            if tab_manager.show_tab(tab_id.get_string()):
+                tab_manager.tab_bar_box.get_root().present()
+                return
+        # The tab closed after the notification went out.
+        if window := self.get_active_window():
+            window.present()
 
     def _on_quit_action(self, _action, _param) -> None:
         """Handle quit action with SSH session confirmation."""

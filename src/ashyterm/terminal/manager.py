@@ -9,7 +9,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Vte", "3.91")
-from gi.repository import Gdk, Gio, GLib, Gtk, Vte
+from gi.repository import Gdk, GLib, Gtk, Vte
 
 from ..ptyd.shell import shell_pid
 from ..sessions.models import SessionItem
@@ -426,7 +426,7 @@ class TerminalManager(SSHLifecycleMixin, URLHandlerMixin):
             self._command_start_times[terminal_id] = time.monotonic()
 
     def _check_long_command_notification(self, terminal: Vte.Terminal):
-        """Send desktop notification if a long-running command finished in a background tab."""
+        """Announce a long-running command that finished out of view."""
         import time
 
         terminal_id = getattr(terminal, "terminal_id", None)
@@ -445,12 +445,7 @@ class TerminalManager(SSHLifecycleMixin, URLHandlerMixin):
         if elapsed < threshold:
             return
 
-        # Only notify if this terminal is NOT in the foreground
-        if self._is_terminal_in_foreground(terminal):
-            return
-
-        app = self.parent_window.get_application()
-        if not app:
+        if self.tab_manager is None:
             return
 
         terminal_info = self.registry.get_terminal_info(terminal_id)
@@ -459,25 +454,10 @@ class TerminalManager(SSHLifecycleMixin, URLHandlerMixin):
             tab_label = terminal_info.get("name", "Terminal")
 
         elapsed_str = self._format_duration(elapsed)
-        notification = Gio.Notification.new(_("Command Finished"))
-        notification.set_body(
-            _("{tab} — completed after {time}").format(tab=tab_label, time=elapsed_str)
+        self.tab_manager.mark_attention(
+            terminal,
+            _("{tab} — completed after {time}").format(tab=tab_label, time=elapsed_str),
         )
-        notification.set_icon(Gio.ThemedIcon.new("utilities-terminal-symbolic"))
-        app.send_notification(f"ashy-long-cmd-{terminal_id}", notification)
-
-    def _is_terminal_in_foreground(self, terminal: Vte.Terminal) -> bool:
-        """Check if a terminal is the currently visible/active one."""
-        if not self.tab_manager:
-            return True
-        active_tab = self.tab_manager.active_tab
-        if not active_tab:
-            return False
-        page = self.tab_manager.pages.get(active_tab)
-        if not page:
-            return False
-        # Check if this terminal is visible in the active tab's page
-        return terminal.is_visible() and terminal.get_mapped()
 
     _format_duration = staticmethod(format_duration)
 
