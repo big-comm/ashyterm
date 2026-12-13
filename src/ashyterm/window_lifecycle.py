@@ -661,6 +661,7 @@ class WindowLifecycleMixin:
             self.ai_assistant.shutdown()
 
         self.terminal_manager.cleanup_all_terminals()
+        self.tab_manager.clear_all_attention()
 
         if self.settings_manager.get("clear_remote_edit_files_on_exit", False):
             self.logger.info("Clearing all temporary remote edit files on exit.")

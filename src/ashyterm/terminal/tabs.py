@@ -29,6 +29,7 @@ from .manager import TerminalManager
 from .pane_manager import PaneManager
 from .scroll_handler import ScrollHandler
 from .tab_attention import (
+    ATTENTION_CSS_CLASS,
     PROGRESS_HINT_INACTIVE,
     ProgressAttentionTracker,
     TitleActivityTracker,
@@ -51,6 +52,11 @@ from .tab_move_controller import (
     tab_bounds_in_bar,
 )
 from .tab_restore_controller import TabRestoreController
+from .task_notice import (
+    publish_attention_count,
+    send_task_notification,
+    withdraw_task_notification,
+)
 from .terminal_body import (
     create_terminal_body,
     get_terminal_scroll_host,
@@ -434,7 +440,7 @@ class TabManager:
 
     def _on_terminal_bell(self, terminal: Vte.Terminal) -> None:
         """Keep a background tab highlighted after a bell/BEL is received."""
-        self._mark_attention_for_terminal(terminal)
+        self.mark_attention(terminal)
 
     def _on_terminal_termprop_changed(
         self, terminal: Vte.Terminal, prop: str
@@ -458,7 +464,7 @@ class TabManager:
             hint = PROGRESS_HINT_INACTIVE
 
         if self._progress_attention.update(_progress_key(terminal), hint):
-            self._mark_attention_for_terminal(terminal)
+            self.mark_attention(terminal)
 
     def _handle_title_activity(
         self, terminal: Vte.Terminal, title: Optional[str]
@@ -471,32 +477,75 @@ class TabManager:
         makes this the source that works out of the box.
         """
         if self._title_attention.update(_progress_key(terminal), title or ""):
-            self._mark_attention_for_terminal(terminal)
+            self.mark_attention(terminal)
 
     def _on_terminal_title_changed(self, terminal: Vte.Terminal) -> None:
         """Title fallback for VTE < 0.78, which has no title termprop."""
         self._handle_title_activity(terminal, terminal.get_window_title())
 
-    def _mark_attention_for_terminal(self, terminal: Vte.Terminal) -> None:
-        """Flag the background tab owning ``terminal`` as needing attention."""
+    def mark_attention(
+        self, terminal: Vte.Terminal, detail: Optional[str] = None
+    ) -> None:
+        """Flag the tab owning ``terminal`` as finished, unless it is in view.
+
+        A tab is in view only while it is the active one and its window has
+        focus. The notification is for a window out of focus: inside it, the
+        tab color already shows the finished task.
+        """
         page = getattr(terminal, "ashy_parent_page", None)
         if not page:
             return
 
         tab_widget = self._find_tab_for_page(page)
-        if not tab_widget or tab_widget == self.active_tab:
+        if not tab_widget:
+            return
+        window = tab_widget.get_root()
+        window_active = window is not None and window.is_active()
+        if tab_widget == self.active_tab and window_active:
             return
 
         label = getattr(tab_widget, "label_widget", None)
         if not label:
             return
+        # One finished task can report through several sources (OSC 7, BEL,
+        # title): only the first one sounds, and only a detail replaces the text.
+        flagged = tab_widget.has_css_class(ATTENTION_CSS_CLASS)
+        if flagged and detail is None:
+            return
 
         settings = self.terminal_manager.settings_manager
-        _apply_attention_color_impl(
-            tab_widget, settings.get("tab_attention_color", "")
-        )
-        mark_tab_attention(tab_widget)
-        play_notification_sound(settings.get("tab_attention_sound", SOUND_NONE))
+        if not flagged:
+            _apply_attention_color_impl(
+                tab_widget, settings.get("tab_attention_color", "")
+            )
+            mark_tab_attention(tab_widget)
+            play_notification_sound(settings.get("tab_attention_sound", SOUND_NONE))
+        if not window_active:
+            send_task_notification(
+                self.get_tab_id(tab_widget), label.get_text(), detail
+            )
+        publish_attention_count()
+
+    def clear_attention(self, tab_widget: Gtk.Box) -> None:
+        """Clear the tab's flag, notification and share of the dock count."""
+        clear_tab_attention(tab_widget)
+        withdraw_task_notification(self.get_tab_id(tab_widget))
+        publish_attention_count()
+
+    def clear_all_attention(self) -> None:
+        """Take this window's tabs out of the dock count before it closes."""
+        for tab in self.tabs:
+            clear_tab_attention(tab)
+            withdraw_task_notification(self.get_tab_id(tab))
+        publish_attention_count()
+
+    def show_tab(self, tab_id: str) -> bool:
+        """Activate the tab with ``tab_id``; False when this window lacks it."""
+        tab = self._get_tab_by_id(tab_id)
+        if tab is None:
+            return False
+        self.set_active_tab(tab)
+        return True
 
     def _connect_terminal_signals(self, terminal: Vte.Terminal) -> None:
         """Wire the per-terminal signals a tab needs, at most once.
@@ -919,7 +968,11 @@ class TabManager:
 
         self.active_tab = tab_to_activate
         self.active_tab.add_css_class("active")
-        clear_tab_attention(self.active_tab)
+        # Activated in a window out of focus (its active tab closed), the tab
+        # stays flagged until the window regains focus.
+        window = self.active_tab.get_root()
+        if window is not None and window.is_active():
+            self.clear_attention(self.active_tab)
 
         page = self.pages.get(self.active_tab)
         if not page:
@@ -1123,7 +1176,7 @@ class TabManager:
 
     def _remove_tab_from_tracking(self, tab: Gtk.Box):
         """Remove tab from all tracking collections."""
-        clear_tab_attention(tab)
+        self.clear_attention(tab)
         # Notify group manager
         self.group_manager.on_tab_removed(self.get_tab_id(tab))
         self.tab_bar_box.remove(tab)

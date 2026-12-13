@@ -703,6 +703,8 @@ class WindowUIBuilder:
         # rule or menu): check again whenever the window gains focus.
         if window.is_active():
             self._check_wm_titlebar()
+            if self.tab_manager.active_tab:
+                self.tab_manager.clear_attention(self.tab_manager.active_tab)
 
     def _check_wm_titlebar(self) -> bool:
         from ..utils.wm_frame import wm_draws_titlebar

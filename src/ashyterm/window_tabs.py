@@ -181,6 +181,7 @@ class WindowTabsMixin:
         session = getattr(tab_widget, "session_item", None)
         session_type = session.session_type if session else "local"
 
+        self.tab_manager.clear_attention(tab_widget)
         self.tab_manager.view_stack.remove(content)
         self.tab_manager.tab_bar_box.remove(tab_widget)
         self.tab_manager.tabs.remove(tab_widget)
