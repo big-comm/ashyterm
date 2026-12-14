@@ -210,6 +210,7 @@ def test_close_ends_session_and_tells_clients(daemon):
     sock, rest = attach(daemon, session)
     wire.ask({"op": "close", "id": session}, daemon)
     _, code = read_until(sock, rest, b"\0never\0")
+    sock.close()
     assert code is not None
     assert wire.list_sessions(daemon) == []
 
@@ -225,6 +226,52 @@ def test_unknown_session_and_bad_requests_refused(daemon):
         answer, _ = wire.read_line(raw)
     assert not answer["ok"]
     assert wire.list_sessions(daemon) == []
+
+
+def test_idle_client_sends_resizes_at_once(monkeypatch):
+    """Guards: regression: the client sent a new size only on its next input or
+    output, so an idle program (an agent waiting for a prompt) kept drawing at
+    the width the tab had when it joined, as did a resize from before the
+    SIGWINCH handler existed."""
+    import signal
+    import threading
+
+    from ashyterm.ptyd import attach as attach_client
+
+    size = [(40, 120)]
+    monkeypatch.setattr(attach_client, "terminal_size", lambda: size[0])
+    client_side, daemon_side = socket.socketpair()
+    read_end, write_end = os.pipe()
+    frames = []
+
+    def daemon():
+        buffer = wire.FrameBuffer()
+        daemon_side.settimeout(5)
+        try:
+            while len(frames) < 2:
+                chunk = daemon_side.recv(65536)
+                frames.extend(buffer.feed(chunk))
+                if len(frames) == 1:
+                    size[0] = (50, 150)
+                    os.kill(os.getpid(), signal.SIGWINCH)
+        except TimeoutError:
+            pass
+        finally:
+            os.close(write_end)
+
+    watcher = threading.Thread(target=daemon)
+    watcher.start()
+    try:
+        assert attach_client.pump(client_side, read_end, b"") == 0
+    finally:
+        watcher.join()
+        os.close(read_end)
+        client_side.close()
+        daemon_side.close()
+    assert frames == [
+        (wire.RESIZE, wire.resize_payload(40, 120)),
+        (wire.RESIZE, wire.resize_payload(50, 150)),
+    ]
 
 
 def test_frames_reject_oversized_length():

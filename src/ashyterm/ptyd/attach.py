@@ -157,37 +157,50 @@ def attach(session_id: str, owner: bool = False) -> int:
 
 
 def pump(sock: socket.socket, stdin: int, rest: bytes) -> int:
-    resized = []
-    signal.signal(signal.SIGWINCH, lambda *_: resized.append(True))
+    # Starts set: a resize before this handler existed was lost, so the size
+    # goes out once now (the daemon ignores it when unchanged).
+    resized = [True]
+    previous_handler = signal.signal(signal.SIGWINCH, lambda *_: resized.append(True))
+    # A signal does not interrupt select() (PEP 475): the byte Python writes
+    # here for it wakes the loop, so a resize goes out while nothing is typed.
+    wake_read, wake_write = socket.socketpair()
+    wake_write.setblocking(False)
+    signal.set_wakeup_fd(wake_write.fileno(), warn_on_full_buffer=False)
     frames = wire.FrameBuffer()
     selector = selectors.DefaultSelector()
     selector.register(stdin, selectors.EVENT_READ)
     selector.register(sock, selectors.EVENT_READ)
+    selector.register(wake_read, selectors.EVENT_READ)
     exit_code: Optional[int] = None
     pending = rest
-    while exit_code is None:
-        if resized:
-            resized.clear()
-            sock.sendall(wire.frame(wire.RESIZE, wire.resize_payload(*terminal_size())))
-        if pending:
-            exit_code = write_frames(frames, pending)
-            pending = b""
-            continue
-        try:
-            events = selector.select()
-        except InterruptedError:
-            continue
-        for key, _ in events:
-            if key.fileobj == stdin:
-                data = os.read(stdin, 65536)
-                if not data:
-                    return 0
-                sock.sendall(wire.frame(wire.INPUT, data))
-            else:
-                pending = sock.recv(65536)
-                if not pending:
-                    return 0
-    return exit_code
+    try:
+        while exit_code is None:
+            if resized:
+                resized.clear()
+                sock.sendall(wire.frame(wire.RESIZE, wire.resize_payload(*terminal_size())))
+            if pending:
+                exit_code = write_frames(frames, pending)
+                pending = b""
+                continue
+            for key, _ in selector.select():
+                if key.fileobj == wake_read:
+                    wake_read.recv(4096)
+                elif key.fileobj == stdin:
+                    data = os.read(stdin, 65536)
+                    if not data:
+                        return 0
+                    sock.sendall(wire.frame(wire.INPUT, data))
+                else:
+                    pending = sock.recv(65536)
+                    if not pending:
+                        return 0
+        return exit_code
+    finally:
+        signal.set_wakeup_fd(-1)
+        signal.signal(signal.SIGWINCH, previous_handler)
+        selector.close()
+        wake_read.close()
+        wake_write.close()
 
 
 def write_frames(frames: wire.FrameBuffer, chunk: bytes) -> Optional[int]:
