@@ -19,9 +19,15 @@ def window() -> WindowTabsMixin:
     ("target", "command", "expected"),
     [
         ("u@h", None, None),
-        ("u@h:2222/srv", None, "cd '/srv'"),
-        ("u@h", "ashyterm-attach 1fa07ad9", "exec ashyterm-attach 1fa07ad9"),
-        ("u@h/srv", "ashyterm-attach new", "cd '/srv'; exec ashyterm-attach new"),
+        ("u@h:2222/srv", None, "cd /srv"),
+        ("u@h/it's", None, "cd '/it'\"'\"'s'"),
+        ("u@h", "ashyterm-attach 1fa07ad9", "exec sh -c 'ashyterm-attach 1fa07ad9'"),
+        ("u@h", "make && ./run", "exec sh -c 'make && ./run'"),
+        (
+            "u@h/srv",
+            "ashyterm-attach new",
+            "cd /srv && exec sh -c 'ashyterm-attach new'",
+        ),
     ],
 )
 def test_ssh_tab_host_command(window, target, command, expected) -> None:

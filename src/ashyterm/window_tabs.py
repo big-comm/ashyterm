@@ -1,5 +1,6 @@
 """Window tab management mixin — create, switch, detach, layout."""
 
+import shlex
 from typing import Optional
 
 import gi
@@ -67,10 +68,10 @@ class WindowTabsMixin:
             )
             commands = []
             if remote_path:
-                commands.append(f"cd '{remote_path}'")
+                commands.append(f"cd {shlex.quote(remote_path)}")
             if remote_command:
-                commands.append(f"exec {remote_command}")
-            initial_command = "; ".join(commands) or None
+                commands.append(f"exec sh -c {shlex.quote(remote_command)}")
+            initial_command = " && ".join(commands) or None
             return self.tab_manager.create_ssh_tab(
                 session, initial_command=initial_command
             )
