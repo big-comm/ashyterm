@@ -258,6 +258,7 @@ class TestManagerDelegation:
         manager = TerminalManager.__new__(TerminalManager)
         terminal = MagicMock()
         terminal.terminal_id = 7
+        terminal.get_current_directory_uri.return_value = None
         manager.manual_ssh_tracker = MagicMock()
         manager.manual_ssh_tracker.get_ssh_target.return_value = (
             "root@tailscale-node"
@@ -277,6 +278,7 @@ class TestManagerDelegation:
         manager = TerminalManager.__new__(TerminalManager)
         terminal = MagicMock()
         terminal.terminal_id = 7
+        terminal.get_current_directory_uri.return_value = None
         manager.manual_ssh_tracker = MagicMock()
         manager.manual_ssh_tracker.get_ssh_target.return_value = None
         manager._setup_ssh_drag_and_drop = MagicMock()

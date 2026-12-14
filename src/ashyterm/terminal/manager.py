@@ -384,9 +384,7 @@ class TerminalManager(SSHLifecycleMixin, URLHandlerMixin):
     def _apply_cwd_updates(self, updates: list[tuple[Vte.Terminal, str]]) -> bool:
         for terminal, cwd in updates:
             terminal._last_polled_cwd = cwd
-            osc7_info = self._polled_directory(cwd)
-            if osc7_info:
-                self._update_title(terminal, osc7_info)
+            self._update_title(terminal)
         return False
 
     def _on_cwd_poll_done(self, future) -> None:
@@ -401,8 +399,12 @@ class TerminalManager(SSHLifecycleMixin, URLHandlerMixin):
     def _on_manual_ssh_state_changed(self, terminal: Vte.Terminal):
         # VTE keeps the directory the remote shell reported after ssh ends,
         # and a local shell may report none: set it aside until another comes.
+        terminal._remote_directory_uri = None
+        uri = terminal.get_current_directory_uri()
+        reported = parse_directory_uri(uri, self.osc7_tracker.parser) if uri else None
         in_ssh = self.manual_ssh_tracker.get_ssh_target(terminal.terminal_id)
-        terminal._remote_directory_uri = None if in_ssh else terminal.get_current_directory_uri()
+        if not in_ssh and reported and reported.hostname not in (self._cached_hostname, "localhost"):
+            terminal._remote_directory_uri = uri
         _sync_manual_ssh_drop_impl(self, terminal)
         self._update_title(terminal)
         return False
