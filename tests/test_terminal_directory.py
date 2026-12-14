@@ -27,6 +27,14 @@ class _Terminal:
         return self._uri
 
 
+class _Registry:
+    def __init__(self, terminal_type):
+        self.terminal_type = terminal_type
+
+    def get_terminal_info(self, terminal_id):
+        return {"type": self.terminal_type}
+
+
 class _ManualSsh:
     def __init__(self, target):
         self.target = target
@@ -44,6 +52,8 @@ class _ManualSsh:
         (None, LATIN1_DIR, None, LATIN1_DIR),
         (None, "/usr/share", "user@host", None),
         (None, None, None, None),
+        ("file://server/srv/www", "/home/user", None, "/home/user"),
+        ("file://server/srv/www", "/home/user", "user@server", "/srv/www"),
     ],
 )
 def test_directory_falls_back_to_polled_cwd(uri, polled, ssh_target, path):
@@ -53,6 +63,7 @@ def test_directory_falls_back_to_polled_cwd(uri, polled, ssh_target, path):
     manager.osc7_tracker = get_osc7_tracker()
     manager.manual_ssh_tracker = _ManualSsh(ssh_target)
     manager._cached_hostname = "host"
+    manager.registry = _Registry("local")
     directory = manager.terminal_directory(_Terminal(uri, polled))
     assert (directory.path if directory else None) == path
 
@@ -67,6 +78,7 @@ def test_remote_directory_dropped_after_ssh_ends(monkeypatch):
     manager.osc7_tracker = get_osc7_tracker()
     manager.manual_ssh_tracker = _ManualSsh("user@server")
     manager._cached_hostname = "host"
+    manager.registry = _Registry("local")
     monkeypatch.setattr(manager, "_update_title", lambda terminal: None)
     terminal = _Terminal("file://server/srv/www", "/home/user")
 
@@ -90,9 +102,22 @@ def test_local_directory_kept_after_ssh_ends(monkeypatch, uri):
     manager.osc7_tracker = get_osc7_tracker()
     manager.manual_ssh_tracker = _ManualSsh(None)
     manager._cached_hostname = "host"
+    manager.registry = _Registry("local")
     monkeypatch.setattr(manager, "_update_title", lambda terminal: None)
     terminal = _Terminal(uri, None)
 
     manager._on_manual_ssh_state_changed(terminal)
 
     assert manager.terminal_directory(terminal).path == "/home/user"
+
+
+def test_ssh_tab_keeps_remote_directory():
+    manager = TerminalManager.__new__(TerminalManager)
+    manager.osc7_tracker = get_osc7_tracker()
+    manager.manual_ssh_tracker = _ManualSsh(None)
+    manager._cached_hostname = "host"
+    manager.registry = _Registry("ssh")
+
+    directory = manager.terminal_directory(_Terminal("file://server/srv/www", None))
+
+    assert directory.path == "/srv/www"

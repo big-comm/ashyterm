@@ -397,14 +397,6 @@ class TerminalManager(SSHLifecycleMixin, URLHandlerMixin):
             GLib.idle_add(self._apply_cwd_updates, updates)
 
     def _on_manual_ssh_state_changed(self, terminal: Vte.Terminal):
-        # VTE keeps the directory the remote shell reported after ssh ends,
-        # and a local shell may report none: set it aside until another comes.
-        terminal._remote_directory_uri = None
-        uri = terminal.get_current_directory_uri()
-        reported = parse_directory_uri(uri, self.osc7_tracker.parser) if uri else None
-        in_ssh = self.manual_ssh_tracker.get_ssh_target(terminal.terminal_id)
-        if not in_ssh and reported and reported.hostname not in (self._cached_hostname, "localhost"):
-            terminal._remote_directory_uri = uri
         _sync_manual_ssh_drop_impl(self, terminal)
         self._update_title(terminal)
         return False
@@ -416,10 +408,7 @@ class TerminalManager(SSHLifecycleMixin, URLHandlerMixin):
 
     def _on_directory_uri_changed(self, terminal: Vte.Terminal, _param_spec):
         try:
-            uri = terminal.get_current_directory_uri()
-            osc7_info = parse_directory_uri(uri, self.osc7_tracker.parser)
-            if osc7_info:
-                self._update_title(terminal, osc7_info)
+            self._update_title(terminal)
             self._check_long_command_notification(terminal)
         except Exception as e:
             self.logger.error(f"Directory URI change handling failed: {e}")
@@ -514,16 +503,24 @@ class TerminalManager(SSHLifecycleMixin, URLHandlerMixin):
         """The directory the shell reported (OSC 7), else the one last read
         from its process, since a local shell reports none unless its startup
         files emit it. Over a manual SSH the local directory is not the
-        terminal's, so none is given then."""
+        terminal's, so none is given then; out of it, a local tab ignores
+        another host's report, which VTE keeps after ssh ends and a restored
+        screen replays."""
         uri = terminal.get_current_directory_uri()
-        if uri == getattr(terminal, "_remote_directory_uri", None):
-            uri = None
         directory = parse_directory_uri(uri, self.osc7_tracker.parser) if uri else None
         last_cwd = getattr(terminal, "_last_polled_cwd", None)
         terminal_id = getattr(terminal, "terminal_id", None)
         in_manual_ssh = terminal_id is not None and self.manual_ssh_tracker.get_ssh_target(
             terminal_id
         )
+        info = self.registry.get_terminal_info(terminal_id) if terminal_id is not None else None
+        if (
+            directory
+            and not in_manual_ssh
+            and (info or {}).get("type") == "local"
+            and directory.hostname not in (self._cached_hostname, "localhost")
+        ):
+            directory = None
         if directory is None and last_cwd and not in_manual_ssh:
             directory = self._polled_directory(last_cwd)
         return directory
