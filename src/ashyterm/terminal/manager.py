@@ -379,10 +379,7 @@ class TerminalManager(SSHLifecycleMixin, URLHandlerMixin):
     def _apply_cwd_updates(self, updates: list[tuple[Vte.Terminal, str]]) -> bool:
         for terminal, cwd in updates:
             terminal._last_polled_cwd = cwd
-            osc7_info = parse_directory_uri(
-                f"file://{self._cached_hostname}{cwd}",
-                self.osc7_tracker.parser,
-            )
+            osc7_info = self._polled_directory(cwd)
             if osc7_info:
                 self._update_title(terminal, osc7_info)
         return False
@@ -502,6 +499,27 @@ class TerminalManager(SSHLifecycleMixin, URLHandlerMixin):
             return self._get_sftp_display_title(session, terminal)
         return "Terminal"
 
+    def terminal_directory(self, terminal: Vte.Terminal) -> Optional[OSC7Info]:
+        """The directory the shell reported (OSC 7), else the one last read
+        from its process, since a local shell reports none unless its startup
+        files emit it. Over a manual SSH the local directory is not the
+        terminal's, so none is given then."""
+        uri = terminal.get_current_directory_uri()
+        directory = parse_directory_uri(uri, self.osc7_tracker.parser) if uri else None
+        last_cwd = getattr(terminal, "_last_polled_cwd", None)
+        terminal_id = getattr(terminal, "terminal_id", None)
+        in_manual_ssh = terminal_id is not None and self.manual_ssh_tracker.get_ssh_target(
+            terminal_id
+        )
+        if directory is None and last_cwd and not in_manual_ssh:
+            directory = self._polled_directory(last_cwd)
+        return directory
+
+    def _polled_directory(self, cwd: str) -> OSC7Info:
+        return OSC7Info(
+            self._cached_hostname, cwd, self.osc7_tracker.parser._create_display_path(cwd)
+        )
+
     def _update_title(
         self, terminal: Vte.Terminal, osc7_info: Optional[OSC7Info] = None
     ):
@@ -513,18 +531,7 @@ class TerminalManager(SSHLifecycleMixin, URLHandlerMixin):
             return
 
         if osc7_info is None:
-            uri = terminal.get_current_directory_uri()
-            if uri:
-                osc7_info = parse_directory_uri(uri, self.osc7_tracker.parser)
-
-        # Fallback: use last polled CWD from /proc/<pid>/cwd.
-        if osc7_info is None:
-            last_cwd = getattr(terminal, "_last_polled_cwd", None)
-            if last_cwd:
-                osc7_info = parse_directory_uri(
-                    f"file://{self._cached_hostname}{last_cwd}",
-                    self.osc7_tracker.parser,
-                )
+            osc7_info = self.terminal_directory(terminal)
 
         new_title = self._compute_terminal_title(
             terminal_info, terminal_id, terminal, osc7_info

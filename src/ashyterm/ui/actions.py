@@ -12,7 +12,6 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Vte
 
 from ..sessions.models import LayoutItem, SessionFolder, SessionItem
 from ..utils.logger import get_logger, log_session_event
-from ..utils.osc7 import parse_directory_uri
 from ..utils.translation_utils import _
 from ..utils.logger import log_swallowed_exception
 
@@ -135,8 +134,8 @@ class WindowActions:
                 )
                 # Only use the CWD if the active terminal is a local one
                 if info and info.get("type") == "local":
-                    directory = parse_directory_uri(
-                        active_terminal.get_current_directory_uri()
+                    directory = self.window.terminal_manager.terminal_directory(
+                        active_terminal
                     )
                     if directory:
                         working_dir = directory.path

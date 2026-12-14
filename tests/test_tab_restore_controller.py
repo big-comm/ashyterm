@@ -7,6 +7,7 @@ widget creation itself is exercised through ``conftest``'s mocked
 rendered.
 """
 
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -131,13 +132,16 @@ class TestSessionLookup:
         target = _FakeSession("shell", "local")
         mgr = _make_manager(sessions=[target])
         ctrl = TabRestoreController(mgr)
-        mgr.terminal_manager.create_local_terminal.return_value = "LOCAL"
+        terminal = SimpleNamespace()
+        mgr.terminal_manager.create_local_terminal.return_value = terminal
 
         out = ctrl.create_terminal_from_session(
             "local", "shell", "Title", "/tmp", None
         )
 
-        assert out == "LOCAL"
+        assert out is terminal
+        # The tab names its saved directory before its shell reports one.
+        assert terminal._last_polled_cwd == "/tmp"
         mgr.terminal_manager.create_local_terminal.assert_called_once_with(
             session=target,
             title="Title",
@@ -149,13 +153,17 @@ class TestSessionLookup:
     def test_local_rejoins_its_kept_shell(self):
         target = _FakeSession("shell", "local")
         mgr = _make_manager(sessions=[target])
-        kept = {"id": "ab12cd34", "pid": 4242, "cwd": "/tmp"}
+        kept = {"id": "ab12cd34", "pid": 4242, "cwd": "/srv"}
         other = {"id": "ffff0000", "pid": 4343, "cwd": "/"}
         mgr.terminal_manager.parent_window._kept_sessions = {"ab12cd34": kept, "ffff0000": other}
         ctrl = TabRestoreController(mgr)
+        terminal = SimpleNamespace()
+        mgr.terminal_manager.create_local_terminal.return_value = terminal
 
         ctrl.create_terminal_from_session("local", "shell", "Title", "/tmp", None, "ab12cd34")
 
+        # The kept shell moved on (from a phone) since the save: its directory wins.
+        assert terminal._last_polled_cwd == "/srv"
         mgr.terminal_manager.create_local_terminal.assert_called_once_with(
             session=target,
             title="Title",

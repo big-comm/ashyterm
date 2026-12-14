@@ -1,0 +1,57 @@
+# tests/test_terminal_directory.py
+import os
+
+import gi
+
+gi.require_version("Gdk", "4.0")
+gi.require_version("Gtk", "4.0")
+gi.require_version("Vte", "3.91")
+
+import pytest  # noqa: E402
+
+from ashyterm.terminal.manager import TerminalManager  # noqa: E402
+from ashyterm.utils.osc7_tracker import get_osc7_tracker  # noqa: E402
+
+LATIN1_DIR = os.fsdecode(b"/tmp/a\xe7\xe3o")
+
+
+class _Terminal:
+    terminal_id = 7
+
+    def __init__(self, uri, polled):
+        self._uri = uri
+        if polled is not None:
+            self._last_polled_cwd = polled
+
+    def get_current_directory_uri(self):
+        return self._uri
+
+
+class _ManualSsh:
+    def __init__(self, target):
+        self.target = target
+
+    def get_ssh_target(self, terminal_id):
+        return self.target
+
+
+@pytest.mark.parametrize(
+    ("uri", "polled", "ssh_target", "path"),
+    [
+        ("file://host/etc", "/usr", None, "/etc"),
+        (None, "/usr/share", None, "/usr/share"),
+        (None, "/tmp/c#d?e 100%20", None, "/tmp/c#d?e 100%20"),
+        (None, LATIN1_DIR, None, LATIN1_DIR),
+        (None, "/usr/share", "user@host", None),
+        (None, None, None, None),
+    ],
+)
+def test_directory_falls_back_to_polled_cwd(uri, polled, ssh_target, path):
+    """Guards: regression: a local shell that reports no OSC 7 reverted its tab
+    to the session name and was saved without a directory."""
+    manager = TerminalManager.__new__(TerminalManager)
+    manager.osc7_tracker = get_osc7_tracker()
+    manager.manual_ssh_tracker = _ManualSsh(ssh_target)
+    manager._cached_hostname = "host"
+    directory = manager.terminal_directory(_Terminal(uri, polled))
+    assert (directory.path if directory else None) == path
