@@ -554,6 +554,8 @@ class Daemon:
     def _end(self, session: Session) -> None:
         self.selector.unregister(session.master)
         os.close(session.master)
+        # No client is active, so detaching one never resizes the closed PTY.
+        session.active = None
         code = session.exit_code()
         for client in list(session.clients):
             self._send(session, client, wire.frame(wire.EXIT, str(code).encode()))

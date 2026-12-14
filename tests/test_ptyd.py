@@ -145,6 +145,27 @@ def test_tab_keeps_its_size_while_a_phone_looks(daemon):
     phone.close()
 
 
+def test_exit_watched_by_phone_spares_other_sessions(daemon):
+    """Guards: regression: a session ending with a second client attached
+    resized its closed PTY, and the daemon died with every shell."""
+    other = new_shell(daemon)
+    session = new_shell(daemon)
+    tab, rest = join(daemon, session, 40, 160, owner=True)
+    phone, phone_rest = join(daemon, session, 20, 45, owner=False)
+    tab.sendall(wire.frame(wire.INPUT, b"exit 3\n"))
+    assert read_until(tab, rest, b"\0never\0")[1] == 3
+    assert read_until(phone, phone_rest, b"\0never\0")[1] == 3
+    tab.close()
+    phone.close()
+
+    assert [s["id"] for s in wire.list_sessions(daemon)] == [other]
+    sock, rest = attach(daemon, other)
+    sock.sendall(wire.frame(wire.INPUT, b"echo alive-$((2+2))\n"))
+    output, _ = read_until(sock, rest, b"alive-4")
+    assert b"alive-4" in output
+    sock.close()
+
+
 def test_upgrade_keeps_sessions_and_clients(daemon):
     from ashyterm.ptyd.daemon import CODE
 
