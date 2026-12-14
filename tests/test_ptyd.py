@@ -3,6 +3,7 @@ client gets the replay, and input and close reach the shell."""
 
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -215,6 +216,20 @@ def test_close_ends_session_and_tells_clients(daemon):
     assert wire.list_sessions(daemon) == []
 
 
+def test_close_ends_shell_ignoring_hangup(daemon):
+    """Guards: regression: bash loses a SIGHUP that arrives while it starts,
+    so a closed session is hung up again until its shell is gone."""
+    argv = ["/bin/sh", "-c", "trap '' HUP; echo ready; while :; do sleep 1; done"]
+    session = wire.ask({"op": "new", "argv": argv, "env": SHELL_ENV, "cwd": "/"}, daemon)["id"]
+    sock, rest = attach(daemon, session)
+    read_until(sock, rest, b"ready")
+    wire.ask({"op": "close", "id": session}, daemon)
+    _, code = read_until(sock, b"", b"\0never\0")
+    sock.close()
+    assert code == -signal.SIGKILL
+    assert wire.list_sessions(daemon) == []
+
+
 def test_unknown_session_and_bad_requests_refused(daemon):
     with pytest.raises(RuntimeError, match="no such session"):
         wire.ask({"op": "close", "id": "nope"}, daemon)
@@ -290,7 +305,7 @@ def test_idle_timer_starts_when_the_last_session_ends(monkeypatch):
     short = Path(tempfile.mkdtemp(prefix="ptyd-", dir="/tmp"))
     server = ptyd.Daemon(short / "s")
     try:
-        server.sessions["busy"] = SimpleNamespace(typeahead=b"", screen_changed=False)
+        server.sessions["busy"] = SimpleNamespace(typeahead=b"", screen_changed=False, next_hang_up=None)
         assert server._should_exit() is False
         assert server._timeout() is None
         clock[0] += 3600.0  # an hour on an open terminal, with no wakeup

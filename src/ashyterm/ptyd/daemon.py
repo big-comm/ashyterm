@@ -50,6 +50,9 @@ ALTERNATE_SCREEN_ON = b"\x1b[?1049h"
 ALTERNATE_SCREEN_OFF = b"\x1b[?1049l"
 # How long a restored command waits for the shell's prompt before it is dropped.
 TYPEAHEAD_WAIT = 10.0
+# Bash loses a SIGHUP that arrives while it starts: a closed session whose
+# shell still runs this long after gets another, then SIGKILL.
+HANG_UP_RETRY = 0.5
 # Requests a program sends the terminal for a reply. Left in a replay, the
 # attaching terminal answers them again and the stale answers reach the shell
 # as typed text.
@@ -97,6 +100,9 @@ class Session:
         # Text for the shell to read once its prompt is up, and until when to wait.
         self.typeahead = b""
         self.typeahead_until = 0.0
+        # Signals sent since the session was closed, and when the next is due.
+        self.hang_ups = 0
+        self.next_hang_up: Optional[float] = None
         self.clients: List[Client] = []
         self.active: Optional[Client] = None
         self.size = (rows, cols)
@@ -130,6 +136,8 @@ class Session:
         session.screen_changed = session.keep_screen
         session.typeahead = b""
         session.typeahead_until = 0.0
+        session.hang_ups = 0
+        session.next_hang_up = None
         session.clients = []
         session.active = None
         session.size = tuple(state["size"])
@@ -204,10 +212,13 @@ class Session:
 
     def hang_up(self) -> None:
         """End the session as closing a terminal does: SIGHUP to the shell and to
-        whatever runs in the foreground."""
+        whatever runs in the foreground. Called again while it still runs."""
+        sig = signal.SIGHUP if self.hang_ups < 2 else signal.SIGKILL
+        self.hang_ups += 1
+        self.next_hang_up = time.monotonic() + HANG_UP_RETRY if sig == signal.SIGHUP else None
         for group in {self.pid, foreground_group(self.master)} - {0}:
             try:
-                os.killpg(group, signal.SIGHUP)
+                os.killpg(group, sig)
             except (ProcessLookupError, PermissionError):
                 pass
 
@@ -317,9 +328,12 @@ class Daemon:
         while not self._should_exit():
             for key, mask in self.selector.select(timeout=self._timeout()):
                 self._dispatch(key, mask)
+            now = time.monotonic()
             for session in self.sessions.values():
                 if session.typeahead:
                     session.type_when_prompted()
+                if session.next_hang_up is not None and now >= session.next_hang_up:
+                    session.hang_up()
             self._save_screens()
             if self.upgrading:
                 self._upgrade()
@@ -349,13 +363,15 @@ class Daemon:
     def _timeout(self) -> Optional[float]:
         """Wait for events alone while nothing is due, so an open terminal at
         rest costs no periodic wakeup. Wake for the idle exit, for a changed
-        screen's save, and often while a restored command waits for a prompt."""
+        screen's save, for a closed session's next hang-up, and often while a
+        restored command waits for a prompt."""
         now = time.monotonic()
         waits = []
         if self.idle_since is not None:
             waits.append(IDLE_EXIT - (now - self.idle_since))
         if any(s.typeahead for s in self.sessions.values()):
             waits.append(0.05)
+        waits += [s.next_hang_up - now for s in self.sessions.values() if s.next_hang_up is not None]
         if any(s.screen_changed for s in self.sessions.values()):
             waits.append(self.next_screen_save - now)
         return max(0.0, min(waits)) if waits else None
