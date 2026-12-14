@@ -122,7 +122,7 @@ def _print_help() -> None:
         "  -d, --debug                      Enable debug mode\n"
         "  --log-level LEVEL                Set logging level (DEBUG, INFO, WARNING, ERROR, CRITICAL)\n"
         "  -w, --working-directory DIR      Set the working directory for the initial terminal\n"
-        "  -e, -x, --execute COMMAND ...    Execute command in the terminal\n"
+        "  -e, -x, --execute COMMAND ...    Execute command in the terminal (on the host, with --ssh)\n"
         "  --close-after-execute            Close terminal after executing command\n"
         "  --ssh [USER@]HOST[:PORT][:/PATH] Connect to SSH host\n"
         "  --new-window                     Force opening a new window\n"

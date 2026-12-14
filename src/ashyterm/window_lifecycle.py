@@ -303,7 +303,7 @@ class WindowLifecycleMixin:
     def _create_requested_tab(self) -> None:
         """Open the tab the launch asked for (SSH target, command or directory)."""
         if self.initial_ssh_target:
-            self.create_ssh_tab(self.initial_ssh_target)
+            self.create_ssh_tab(self.initial_ssh_target, self.initial_execute_command)
         else:
             self.tab_manager.create_local_tab(
                 working_directory=self.initial_working_directory,

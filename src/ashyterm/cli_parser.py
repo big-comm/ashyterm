@@ -127,7 +127,7 @@ class CliArgParser:
     ) -> None:
         """Create appropriate tab type in existing window."""
         if ssh_target:
-            window.create_ssh_tab(ssh_target)
+            window.create_ssh_tab(ssh_target, execute_command)
         elif execute_command:
             window.create_execute_tab(
                 execute_command, working_directory, close_after_execute

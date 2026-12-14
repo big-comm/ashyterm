@@ -90,9 +90,20 @@ class TestCreateTabInWindow:
     def test_ssh_takes_priority(self, parser):
         window = MagicMock()
         parser.create_tab_in_window(window, "u@h", None, None, False)
-        window.create_ssh_tab.assert_called_once_with("u@h")
+        window.create_ssh_tab.assert_called_once_with("u@h", None)
         window.create_execute_tab.assert_not_called()
         window.create_local_tab.assert_not_called()
+
+    def test_ssh_runs_execute_on_host(self, parser):
+        window = MagicMock()
+        args = parser.parse_command_line_args(
+            ["ashyterm", "--ssh", "u@h", "-e", "ashyterm-attach", "1fa07ad9"]
+        )
+        parser.create_tab_in_window(
+            window, args["ssh_target"], args["execute_command"], None, False
+        )
+        window.create_ssh_tab.assert_called_once_with("u@h", "ashyterm-attach 1fa07ad9")
+        window.create_execute_tab.assert_not_called()
 
     def test_execute_falls_back_when_no_ssh(self, parser):
         window = MagicMock()
