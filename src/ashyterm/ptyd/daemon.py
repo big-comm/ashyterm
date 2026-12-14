@@ -102,6 +102,8 @@ class Session:
         # Text for the shell to read once its prompt is up, and until when to wait.
         self.typeahead = b""
         self.typeahead_until = 0.0
+        # The saved screen this session came back from, kept on disk for now.
+        self.restored_from = ""
         # Signals sent since the session was closed, and when the next is due.
         self.hang_ups = 0
         self.next_hang_up: Optional[float] = None
@@ -138,6 +140,7 @@ class Session:
         session.screen_changed = session.keep_screen
         session.typeahead = b""
         session.typeahead_until = 0.0
+        session.restored_from = state.get("restored_from", "")
         session.hang_ups = 0
         session.next_hang_up = None
         session.clients = []
@@ -153,7 +156,7 @@ class Session:
         return {
             "id": self.id, "title": self.title, "created": self.created, "size": list(self.size),
             "pid": self.pid, "master": self.master, "replay": base64.b64encode(bytes(self.replay)).decode(),
-            "keep_screen": self.keep_screen,
+            "keep_screen": self.keep_screen, "restored_from": self.restored_from,
             "clients": [
                 {
                     "fd": c.sock.fileno(), "owner": c.owner, "size": list(c.size) if c.size else None,
@@ -451,6 +454,8 @@ class Daemon:
             # The person closed the tab: nothing of it is to come back.
             session.keep_screen = session.screen_changed = False
             screens.remove(session.id)
+            if session.restored_from:
+                screens.remove(session.restored_from)
             self._answer(sock, {"ok": True})
         elif op == "keep_screens":
             self._keep_screens(bool(request.get("enabled")))
@@ -490,6 +495,7 @@ class Daemon:
         if restored:
             # The old screen stays until the app's saved tabs name the new
             # session (forget_screens): the app may die before it saves them.
+            session.restored_from = str(request["restore"])
             session.typeahead = self._restored_command(restored)
             session.typeahead_until = time.monotonic() + TYPEAHEAD_WAIT
         self.sessions[session.id] = session

@@ -449,6 +449,16 @@ def test_restored_command_waits_for_enter(daemon):
     sock.close()
 
 
+def test_closed_tab_drops_screen_it_came_from(daemon):
+    sock, _ = restore(daemon, b"old", [], b"restored-note")
+    sock.close()
+    (running,) = [s["id"] for s in wire.list_sessions(daemon)]
+
+    wire.ask({"op": "close", "id": running}, daemon)
+
+    assert screens.load("0123abcd") is None, "a closed tab is not to come back"
+
+
 def test_forget_keeps_named_and_running_screens(daemon, monkeypatch):
     """Guards: persisted data: a restored screen stays until the saved tabs
     stop naming it, so an app that died before saving still finds it."""
