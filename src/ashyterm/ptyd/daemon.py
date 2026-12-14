@@ -55,7 +55,8 @@ TYPEAHEAD_WAIT = 10.0
 HANG_UP_RETRY = 0.5
 # Requests a program sends the terminal for a reply. Left in a replay, the
 # attaching terminal answers them again and the stale answers reach the shell
-# as typed text.
+# as typed text. Also the directory a shell reported (OSC 7): the one an ssh
+# left behind would be taken for the local shell's.
 TERMINAL_QUERY = re.compile(
     rb"\x1b\[[?>=]?[0-9;]*[cn]"  # device attributes, status and cursor position
     rb"|\x1b\[\??[0-9;]*\$p"  # mode state (DECRQM)
@@ -64,6 +65,7 @@ TERMINAL_QUERY = re.compile(
     rb"|\x1b\[(?:1[134689]|2[01])(?:;[0-9]*)?t"  # window size, position and title
     rb"|\x1b\][0-9]+(?:;[^;\x07\x1b]*)*;\?(?:\x07|\x1b\\)"  # colors and clipboard
     rb"|\x1bP[$+]q[^\x1b]*\x1b\\"  # settings and capabilities (DECRQSS, XTGETTCAP)
+    rb"|\x1b\]7;[^\x07\x1b]*(?:\x07|\x1b\\)"  # current directory
 )
 # This code's identity: a daemon still running older code answers another one.
 CODE = hashlib.sha256(Path(__file__).read_bytes() + Path(wire.__file__).read_bytes()).hexdigest()[:16]

@@ -492,10 +492,11 @@ def test_resumed_agent_drops_old_frames(daemon):
 QUERIES = [
     b"\x1b[6n", b"\x1b[c", b"\x1b[>c", b"\x1b[?2026$p", b"\x1b[>q", b"\x1b[?u", b"\x1b[14t",
     b"\x1b]11;?\x07", b"\x1b]52;c;?\x1b\\", b"\x1bP$qm\x1b\\",
+    b"\x1b]7;file://h/tmp\x1b\\",
 ]
 ORDINARY = [
     b"\x1b[31m", b"\x1b[2J", b"\x1b[3A", b"\x1b[K", b"\x1b[1;2r", b"\x1b[?25l", b"\x1b[?1049h",
-    b"\x1b[22;0t", b"\x1b]0;title\x07", b"\x1b]7;file://h/tmp\x1b\\", b"\x1b]8;;https://x\x07",
+    b"\x1b[22;0t", b"\x1b]0;title\x07", b"\x1b]8;;https://x\x07",
 ]
 
 
