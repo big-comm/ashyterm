@@ -242,6 +242,9 @@ class LocalSpawnMixin:
                 close_fds=False,
             )
             pid = proc.pid
+            # GLib reaps this child (watch_child). A Popen dropped while it runs
+            # is waited for by the next subprocess call, taking its exit status.
+            proc.returncode = 0
 
             os.close(slave_fd)
             slave_fd_closed = True
@@ -256,9 +259,6 @@ class LocalSpawnMixin:
                 "type": spawn_type,
                 "terminal": terminal,
                 "highlight_proxy": proxy,
-                # GLib reaps this child (watch_child). Dropped, the Popen would
-                # be reaped by the next subprocess call, losing its exit status.
-                "popen": proc,
             }
             if temp_dir_path:
                 process_info["temp_dir_path"] = temp_dir_path

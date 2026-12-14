@@ -34,6 +34,8 @@ def persistent_shell_command(
     daemon can't own: the command is returned as is. When the daemon can't
     start, the tab gets a plain shell and the failure is logged.
     """
+    # Set again on joining a session; a tab that gets none keeps no stale one.
+    terminal._ptyd_session = terminal._ptyd_shell_pid = None
     if is_flatpak():
         return command
     kept = getattr(terminal, "_ptyd_reattach", None)

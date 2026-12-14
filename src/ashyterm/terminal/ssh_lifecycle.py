@@ -132,8 +132,11 @@ class SSHLifecycleMixin:
         self, terminal: Vte.Terminal, child_status: int,
         identifier: Union[str, SessionItem], terminal_id: int,
     ) -> None:
-        if daemon_lost(terminal, child_status) and self.restart_lost_session(
-            terminal, terminal_id, identifier
+        closed_by_user = getattr(terminal, "_closed_by_user", False)
+        if (
+            not closed_by_user
+            and daemon_lost(terminal, child_status)
+            and self.restart_lost_session(terminal, terminal_id, identifier)
         ):
             return
         if not self.lifecycle_manager.mark_terminal_closing(terminal_id):

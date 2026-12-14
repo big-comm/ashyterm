@@ -109,3 +109,32 @@ def test_eof_leaves_kept_tab_to_child_exit(monkeypatch, session, closing):
     manager._on_eof(SimpleNamespace(_ptyd_session=session), "Local", 7)
 
     assert manager.lifecycle_manager.closing == closing
+
+
+def test_closed_tab_not_restarted(monkeypatch):
+    spawned = []
+    manager = _manager(monkeypatch, spawned)
+    terminal = SimpleNamespace(_ptyd_session="ab12cd34", _closed_by_user=True)
+
+    manager._on_child_exited(terminal, KILLED_BY_LOST, "Local", 7)
+
+    assert manager.lifecycle_manager.closing == [7]
+    assert spawned == []
+
+
+def test_unavailable_daemon_clears_session(monkeypatch):
+    """Guards: regression: a tab that got a plain shell kept the dead
+    session's id and pid, read for its directory and closed with it."""
+    from ashyterm.ptyd import shell
+
+    def unavailable():
+        raise OSError("no daemon")
+
+    monkeypatch.setattr(shell, "is_flatpak", lambda: False)
+    monkeypatch.setattr(shell, "ensure_daemon", unavailable)
+    terminal = SimpleNamespace(_ptyd_session="ab12cd34", _ptyd_shell_pid=4242, _ptyd_reattach=None)
+
+    command = shell.persistent_shell_command(["/bin/bash"], {}, "/", terminal, False)
+
+    assert command == ["/bin/bash"]
+    assert terminal._ptyd_session is None and terminal._ptyd_shell_pid is None

@@ -145,9 +145,12 @@ def attach(session_id: str, owner: bool = False) -> Optional[int]:
     """Bridge this terminal to the session until it ends or we're cut off;
     None when the daemon went away first."""
     rows, cols = terminal_size()
-    sock = wire.connect()
-    sock.sendall(wire.encode_line({"op": "attach", "id": session_id, "rows": rows, "cols": cols, "owner": owner}))
-    answer, rest = wire.read_line(sock)
+    try:
+        sock = wire.connect()
+        sock.sendall(wire.encode_line({"op": "attach", "id": session_id, "rows": rows, "cols": cols, "owner": owner}))
+        answer, rest = wire.read_line(sock)
+    except (OSError, wire.ProtocolError):
+        return None
     if not answer.get("ok"):
         print(answer.get("error") or "could not join the session", file=sys.stderr)
         return 1
@@ -181,13 +184,13 @@ def pump(sock: socket.socket, stdin: int, rest: bytes) -> Optional[int]:
     pending = rest
     try:
         while exit_code is None:
-            if resized:
-                resized.clear()
-                sock.sendall(wire.frame(wire.RESIZE, wire.resize_payload(*terminal_size())))
             if pending:
                 exit_code = write_frames(frames, pending)
                 pending = b""
                 continue
+            if resized:
+                resized.clear()
+                sock.sendall(wire.frame(wire.RESIZE, wire.resize_payload(*terminal_size())))
             for key, _ in selector.select():
                 if key.fileobj == wake_read:
                     wake_read.recv(4096)
@@ -202,13 +205,29 @@ def pump(sock: socket.socket, stdin: int, rest: bytes) -> Optional[int]:
                         return None
         return exit_code
     except (BrokenPipeError, ConnectionResetError):
-        return None
+        # A write can fail after the daemon sent the session's exit and closed.
+        return read_exit(sock, frames, pending)
     finally:
         signal.set_wakeup_fd(-1)
         signal.signal(signal.SIGWINCH, previous_handler)
         selector.close()
         wake_read.close()
         wake_write.close()
+
+
+def read_exit(sock: socket.socket, frames: wire.FrameBuffer, chunk: bytes) -> Optional[int]:
+    """The exit code among what the daemon still sent; None when it went
+    away without one."""
+    try:
+        while True:
+            exit_code = write_frames(frames, chunk)
+            if exit_code is not None:
+                return exit_code
+            chunk = sock.recv(65536)
+            if not chunk:
+                return None
+    except ConnectionResetError:
+        return None
 
 
 def write_frames(frames: wire.FrameBuffer, chunk: bytes) -> Optional[int]:

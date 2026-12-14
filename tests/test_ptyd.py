@@ -313,6 +313,30 @@ def test_idle_client_sends_resizes_at_once(monkeypatch):
     ]
 
 
+def test_exit_read_after_write_fails(monkeypatch):
+    """Guards: regression: a resize written after the daemon sent the exit and
+    closed failed, and the client took the exit for a lost daemon."""
+    monkeypatch.setattr(attach_client, "terminal_size", lambda: (24, 80))
+    client_side, daemon_side = socket.socketpair()
+    read_end, write_end = os.pipe()
+    daemon_side.sendall(wire.frame(wire.EXIT, b"3"))
+    daemon_side.close()
+    try:
+        assert attach_client.pump(client_side, read_end, b"") == 3
+    finally:
+        os.close(read_end)
+        os.close(write_end)
+        client_side.close()
+
+
+def test_attach_without_daemon_is_lost(monkeypatch):
+    def refuse():
+        raise ConnectionRefusedError
+
+    monkeypatch.setattr(attach_client.wire, "connect", refuse)
+    assert attach_client.attach("ab12cd34", owner=True) is None
+
+
 def test_frames_reject_oversized_length():
     buffer = wire.FrameBuffer()
     with pytest.raises(wire.ProtocolError):
