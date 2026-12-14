@@ -53,11 +53,11 @@ TYPEAHEAD_WAIT = 10.0
 # Bash loses a SIGHUP that arrives while it starts: a closed session whose
 # shell still runs this long after gets another, then SIGKILL.
 HANG_UP_RETRY = 0.5
-# Requests a program sends the terminal for a reply. Left in a replay, the
-# attaching terminal answers them again and the stale answers reach the shell
-# as typed text. Also the directory a shell reported (OSC 7): the one an ssh
-# left behind would be taken for the local shell's.
-TERMINAL_QUERY = re.compile(
+# Sequences left out of a replay. Requests a program sends the terminal for a
+# reply: the attaching terminal would answer them again, and the stale answers
+# reach the shell as typed text. The directory a shell reported (OSC 7): the
+# one an ssh left behind would be taken for the local shell's.
+NOT_REPLAYED = re.compile(
     rb"\x1b\[[?>=]?[0-9;]*[cn]"  # device attributes, status and cursor position
     rb"|\x1b\[\??[0-9;]*\$p"  # mode state (DECRQM)
     rb"|\x1b\[>[0-9]*q"  # terminal version (XTVERSION)
@@ -102,7 +102,8 @@ class Session:
         # Text for the shell to read once its prompt is up, and until when to wait.
         self.typeahead = b""
         self.typeahead_until = 0.0
-        # The saved screen this session came back from, kept on disk for now.
+        # The saved screen this session came back from: removed when the tab
+        # closes, or by forget_screens once no saved tab names it.
         self.restored_from = ""
         # Signals sent since the session was closed, and when the next is due.
         self.hang_ups = 0
@@ -141,8 +142,8 @@ class Session:
         session.typeahead = b""
         session.typeahead_until = 0.0
         session.restored_from = state.get("restored_from", "")
-        session.hang_ups = 0
-        session.next_hang_up = None
+        session.hang_ups = state.get("hang_ups", 0)
+        session.next_hang_up = state.get("next_hang_up")
         session.clients = []
         session.active = None
         session.size = tuple(state["size"])
@@ -157,6 +158,8 @@ class Session:
             "id": self.id, "title": self.title, "created": self.created, "size": list(self.size),
             "pid": self.pid, "master": self.master, "replay": base64.b64encode(bytes(self.replay)).decode(),
             "keep_screen": self.keep_screen, "restored_from": self.restored_from,
+            # The upgrade execs this process, so the monotonic deadline still holds.
+            "hang_ups": self.hang_ups, "next_hang_up": self.next_hang_up,
             "clients": [
                 {
                     "fd": c.sock.fileno(), "owner": c.owner, "size": list(c.size) if c.size else None,
@@ -544,7 +547,7 @@ class Daemon:
             self._resize(session, client)
         else:
             client.outgoing += wire.frame(wire.SIZE, wire.resize_payload(*session.size))
-        client.outgoing += wire.frame(wire.OUTPUT, TERMINAL_QUERY.sub(b"", session.replay))
+        client.outgoing += wire.frame(wire.OUTPUT, NOT_REPLAYED.sub(b"", session.replay))
         if rest:
             self._take_frames(session, client, rest)
 

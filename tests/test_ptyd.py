@@ -241,14 +241,18 @@ def test_close_ends_session_and_tells_clients(daemon):
     assert wire.list_sessions(daemon) == []
 
 
-def test_close_ends_shell_ignoring_hangup(daemon):
+@pytest.mark.parametrize("upgraded", [False, True])
+def test_close_ends_shell_ignoring_hangup(daemon, upgraded):
     """Guards: regression: bash loses a SIGHUP that arrives while it starts,
-    so a closed session is hung up again until its shell is gone."""
+    so a closed session is hung up again until its shell is gone, also by
+    the daemon that took over from an upgrade."""
     argv = ["/bin/sh", "-c", "trap '' HUP; echo ready; while :; do sleep 1; done"]
     session = wire.ask({"op": "new", "argv": argv, "env": SHELL_ENV, "cwd": "/"}, daemon)["id"]
     sock, rest = attach(daemon, session)
     read_until(sock, rest, b"ready")
     wire.ask({"op": "close", "id": session}, daemon)
+    if upgraded:
+        wire.ask({"op": "upgrade"}, daemon)
     _, code = read_until(sock, b"", b"\0never\0")
     sock.close()
     assert code == -signal.SIGKILL
@@ -513,9 +517,9 @@ ORDINARY = [
 
 @pytest.mark.parametrize(("sequence", "kept"), [(q, False) for q in QUERIES] + [(o, True) for o in ORDINARY])
 def test_replay_drops_terminal_queries(sequence, kept):
-    from ashyterm.ptyd.daemon import TERMINAL_QUERY
+    from ashyterm.ptyd.daemon import NOT_REPLAYED
 
-    assert TERMINAL_QUERY.sub(b"", b"a" + sequence + b"b") == (b"a" + sequence + b"b" if kept else b"ab")
+    assert NOT_REPLAYED.sub(b"", b"a" + sequence + b"b") == (b"a" + sequence + b"b" if kept else b"ab")
 
 
 def test_attach_replays_without_queries(daemon):
