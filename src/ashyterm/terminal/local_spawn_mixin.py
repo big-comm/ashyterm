@@ -242,9 +242,6 @@ class LocalSpawnMixin:
                 close_fds=False,
             )
             pid = proc.pid
-            # GLib reaps this child (watch_child). A Popen dropped while it runs
-            # is waited for by the next subprocess call, taking its exit status.
-            proc.returncode = 0
 
             os.close(slave_fd)
             slave_fd_closed = True
@@ -257,6 +254,9 @@ class LocalSpawnMixin:
                     # The plain spawn that follows joins this session, not another.
                     terminal._ptyd_reattach = {"id": session, "pid": terminal._ptyd_shell_pid}
                 return None
+            # GLib reaps this child (watch_child). A Popen dropped while it runs
+            # is waited for by the next subprocess call, taking its exit status.
+            proc.returncode = 0
 
             process_info: Dict[str, Any] = {
                 "name": process_name,
