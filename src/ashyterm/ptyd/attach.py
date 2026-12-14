@@ -26,11 +26,13 @@ import termios
 import time
 import tty
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Tuple
 
 from . import wire
 
 START_TIMEOUT = 5.0
+# Joins in a row that may fail before the session counts as lost.
+JOIN_ATTEMPTS = 3
 
 # A tab's client ends by this signal when the daemon went away while its
 # session still ran, so the tab starts the session again from its saved screen
@@ -143,26 +145,55 @@ def system_lang() -> str:
 
 def attach(session_id: str, owner: bool = False) -> Optional[int]:
     """Bridge this terminal to the session until it ends or we're cut off;
-    None when the daemon went away first."""
-    rows, cols = terminal_size()
-    try:
-        sock = wire.connect()
-        sock.sendall(wire.encode_line({"op": "attach", "id": session_id, "rows": rows, "cols": cols, "owner": owner}))
-        answer, rest = wire.read_line(sock)
-    except (OSError, wire.ProtocolError):
-        return None
-    if not answer.get("ok"):
-        print(answer.get("error") or "could not join the session", file=sys.stderr)
-        return 1
+    None when the daemon went away first. Dropped while the session still
+    runs (the client fell behind, or the daemon was upgrading), it joins again."""
     stdin = sys.stdin.fileno()
     saved = termios.tcgetattr(stdin) if os.isatty(stdin) else None
-    if saved:
-        tty.setraw(stdin)
+    failures = 0
     try:
-        return pump(sock, stdin, rest)
+        while failures < JOIN_ATTEMPTS:
+            try:
+                sock, rest = join(session_id, owner)
+            except (OSError, wire.ProtocolError):
+                failures += 1
+                code = None
+            except RuntimeError as error:
+                print(error, file=sys.stderr)
+                return 1
+            else:
+                failures = 0
+                if saved:
+                    tty.setraw(stdin)
+                with sock:
+                    code = pump(sock, stdin, rest)
+            if code is not None or not session_running(session_id):
+                return code
+        return None
     finally:
         if saved:
             termios.tcsetattr(stdin, termios.TCSADRAIN, saved)
+
+
+def join(session_id: str, owner: bool) -> Tuple[socket.socket, bytes]:
+    rows, cols = terminal_size()
+    sock = wire.connect()
+    try:
+        sock.sendall(wire.encode_line({"op": "attach", "id": session_id, "rows": rows, "cols": cols, "owner": owner}))
+        answer, rest = wire.read_line(sock)
+    except (OSError, wire.ProtocolError):
+        sock.close()
+        raise
+    if not answer.get("ok"):
+        sock.close()
+        raise RuntimeError(answer.get("error") or "could not join the session")
+    return sock, rest
+
+
+def session_running(session_id: str) -> bool:
+    try:
+        return any(s["id"] == session_id for s in wire.list_sessions())
+    except (OSError, RuntimeError, wire.ProtocolError):
+        return False
 
 
 def pump(sock: socket.socket, stdin: int, rest: bytes) -> Optional[int]:

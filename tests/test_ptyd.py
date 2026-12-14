@@ -273,9 +273,7 @@ def test_idle_client_sends_resizes_at_once(monkeypatch):
     output, so an idle program (an agent waiting for a prompt) kept drawing at
     the width the tab had when it joined, as did a resize from before the
     SIGWINCH handler existed."""
-    import signal
     import threading
-
 
     size = [(40, 120)]
     monkeypatch.setattr(attach_client, "terminal_size", lambda: size[0])
@@ -329,12 +327,45 @@ def test_exit_read_after_write_fails(monkeypatch):
         client_side.close()
 
 
+@pytest.mark.parametrize(
+    ("pumps", "running", "result", "joins"),
+    [
+        ([None, 5], True, 5, 2),
+        ([None], False, None, 1),
+        ([OSError(), OSError(), OSError()], True, None, 3),
+    ],
+)
+def test_dropped_client_joins_again(monkeypatch, pumps, running, result, joins):
+    """Guards: regression: a client the daemon dropped for falling behind took
+    it for a lost daemon, and the tab started a second copy of a live session."""
+    joined = []
+
+    def join(session_id, owner):
+        joined.append(session_id)
+        outcome = pumps.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        sock, other = socket.socketpair()
+        other.close()
+        return sock, outcome
+
+    monkeypatch.setattr(attach_client, "join", join)
+    monkeypatch.setattr(attach_client, "pump", lambda sock, stdin, rest: rest)
+    monkeypatch.setattr(attach_client, "session_running", lambda session_id: running)
+    with open(os.devnull, encoding="utf-8") as null:
+        monkeypatch.setattr(attach_client.sys, "stdin", null)
+        assert attach_client.attach("ab12cd34", owner=True) == result
+    assert len(joined) == joins
+
+
 def test_attach_without_daemon_is_lost(monkeypatch):
-    def refuse():
+    def refuse(*_):
         raise ConnectionRefusedError
 
     monkeypatch.setattr(attach_client.wire, "connect", refuse)
-    assert attach_client.attach("ab12cd34", owner=True) is None
+    with open(os.devnull, encoding="utf-8") as null:
+        monkeypatch.setattr(attach_client.sys, "stdin", null)
+        assert attach_client.attach("ab12cd34", owner=True) is None
 
 
 def test_frames_reject_oversized_length():
