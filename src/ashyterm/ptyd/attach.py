@@ -32,6 +32,11 @@ from . import wire
 
 START_TIMEOUT = 5.0
 
+# A tab's client ends by this signal when the daemon went away while its
+# session still ran, so the tab starts the session again from its saved screen
+# instead of closing. Exit codes can't say it: they are the shell's.
+DAEMON_LOST = signal.SIGUSR1
+
 
 def ensure_daemon() -> None:
     """Start the daemon unless it already answers; one running older code
@@ -136,8 +141,9 @@ def system_lang() -> str:
     return ""
 
 
-def attach(session_id: str, owner: bool = False) -> int:
-    """Bridge this terminal to the session until it ends or we're cut off."""
+def attach(session_id: str, owner: bool = False) -> Optional[int]:
+    """Bridge this terminal to the session until it ends or we're cut off;
+    None when the daemon went away first."""
     rows, cols = terminal_size()
     sock = wire.connect()
     sock.sendall(wire.encode_line({"op": "attach", "id": session_id, "rows": rows, "cols": cols, "owner": owner}))
@@ -156,7 +162,7 @@ def attach(session_id: str, owner: bool = False) -> int:
             termios.tcsetattr(stdin, termios.TCSADRAIN, saved)
 
 
-def pump(sock: socket.socket, stdin: int, rest: bytes) -> int:
+def pump(sock: socket.socket, stdin: int, rest: bytes) -> Optional[int]:
     # Starts set: a resize before this handler existed was lost, so the size
     # goes out once now (the daemon ignores it when unchanged).
     resized = [True]
@@ -193,8 +199,10 @@ def pump(sock: socket.socket, stdin: int, rest: bytes) -> int:
                 else:
                     pending = sock.recv(65536)
                     if not pending:
-                        return 0
+                        return None
         return exit_code
+    except (BrokenPipeError, ConnectionResetError):
+        return None
     finally:
         signal.set_wakeup_fd(-1)
         signal.signal(signal.SIGWINCH, previous_handler)
@@ -226,7 +234,14 @@ def main() -> None:
         print_sessions(args.json)
         return
     session_id = new_session() if args.session == "new" else args.session
-    sys.exit(attach(session_id, args.owner))
+    code = attach(session_id, args.owner)
+    if code is None:
+        if args.owner:
+            signal.signal(DAEMON_LOST, signal.SIG_DFL)
+            os.kill(os.getpid(), DAEMON_LOST)
+        print("ashyterm-attach: the terminal daemon stopped", file=sys.stderr)
+        code = 1
+    sys.exit(code)
 
 
 if __name__ == "__main__":

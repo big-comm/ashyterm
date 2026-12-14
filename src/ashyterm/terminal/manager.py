@@ -2,6 +2,7 @@
 
 import os
 import threading
+import time
 from functools import lru_cache
 from typing import Any, Callable, Dict, List, Optional, Union
 
@@ -26,6 +27,7 @@ from .paste_flow import TerminalPaste
 from .registry import ManualSSHTracker, TerminalLifecycleManager, TerminalRegistry
 from .scroll_mode_guard import ScrollModeGuard
 from .sftp_open import RemoteFileTarget, resolve_remote_file_target
+from .ssh_cleanup import cleanup_process_tracking
 from .ssh_lifecycle import SSHLifecycleMixin
 from .terminal_config import (
     compute_highlighting_config as _compute_highlighting_config_impl,
@@ -48,6 +50,9 @@ from .terminal_title import (
     ssh_title,
 )
 from .url_handler import URLHandlerMixin
+
+# A tab that loses its PTY daemon again this soon after a restart closes.
+LOST_AGAIN = 30.0
 
 # Lazy imports for heavy modules - loaded on first use
 
@@ -595,28 +600,14 @@ class TerminalManager(SSHLifecycleMixin, URLHandlerMixin):
                 },
             )
 
-            should_highlight, _ = self._compute_highlighting_config(
-                session, is_local=True
+            self._spawn_local(
+                terminal,
+                session,
+                terminal_id,
+                resolved_working_dir,
+                user_data_for_spawn,
+                self._get_precreated_env(working_directory),
             )
-
-            if should_highlight:
-                self._spawn_highlighted_local(
-                    terminal,
-                    session,
-                    user_data_for_spawn,
-                    resolved_working_dir,
-                    terminal_id,
-                )
-            else:
-                precreated_env = self._get_precreated_env(working_directory)
-                self.spawner.spawn_local_terminal(
-                    terminal,
-                    callback=self._on_spawn_callback,
-                    user_data=user_data_for_spawn,
-                    working_directory=resolved_working_dir,
-                    precreated_env=precreated_env,
-                )
-
             self._log_terminal_creation(session, title, terminal_id, "local")
             return terminal
         except TerminalCreationError:
@@ -624,6 +615,58 @@ class TerminalManager(SSHLifecycleMixin, URLHandlerMixin):
             self._cleanup_highlight_proxy(terminal_id)
             self._stats["terminals_failed"] += 1
             raise
+
+    def _spawn_local(
+        self,
+        terminal: Vte.Terminal,
+        session: Optional[SessionItem],
+        terminal_id: int,
+        working_dir: Optional[str],
+        user_data_for_spawn: tuple,
+        precreated_env: Optional[tuple] = None,
+    ) -> None:
+        should_highlight, _ = self._compute_highlighting_config(session, is_local=True)
+        if should_highlight:
+            self._spawn_highlighted_local(
+                terminal, session, user_data_for_spawn, working_dir, terminal_id
+            )
+        else:
+            self.spawner.spawn_local_terminal(
+                terminal,
+                callback=self._on_spawn_callback,
+                user_data=user_data_for_spawn,
+                working_directory=working_dir,
+                precreated_env=precreated_env,
+            )
+
+    def restart_lost_session(
+        self, terminal: Vte.Terminal, terminal_id: int, identifier: Union[str, SessionItem]
+    ) -> bool:
+        """Start a tab's session again, from its saved screen, after the PTY
+        daemon went away under it. False when it went away again soon after:
+        the restart is what ends it, so the tab closes."""
+        now = time.monotonic()
+        if now - getattr(terminal, "_ptyd_lost_at", -LOST_AGAIN) < LOST_AGAIN:
+            self.logger.warning(f"Terminal {terminal_id} lost its daemon again, closing it")
+            return False
+        terminal._ptyd_lost_at = now
+        directory = self.terminal_directory(terminal)
+        terminal._ptyd_reattach = None
+        terminal._ptyd_restore = terminal._ptyd_session
+        self._cleanup_highlight_proxy(terminal_id)
+        cleanup_process_tracking(self.registry.get_terminal_info(terminal_id) or {}, self.spawner)
+        user_data = (terminal_id, {"execute_command": None, "close_after_execute": False})
+        session = identifier if isinstance(identifier, SessionItem) else None
+        working_dir = self._resolve_working_directory(directory.path if directory else None)
+        self.logger.warning(f"Terminal {terminal_id} lost its daemon, starting its session again")
+        # The daemon replays the saved screen; what the tab shows would repeat it.
+        terminal.reset(True, True)
+        try:
+            self._spawn_local(terminal, session, terminal_id, working_dir, user_data)
+        except TerminalCreationError as error:
+            self.logger.error(f"Terminal {terminal_id} could not start its session again: {error}")
+            return False
+        return True
 
     def _get_or_create_terminal(self) -> Optional[Vte.Terminal]:
         """Get a pre-created terminal or create a new one."""

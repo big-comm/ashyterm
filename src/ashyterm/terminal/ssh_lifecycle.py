@@ -18,6 +18,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Vte", "3.91")
 from gi.repository import GLib, Vte
 
+from ..ptyd.shell import daemon_lost
 from ..sessions.models import SessionItem
 from ..utils.logger import log_terminal_event
 from .registry import TerminalState
@@ -131,6 +132,10 @@ class SSHLifecycleMixin:
         self, terminal: Vte.Terminal, child_status: int,
         identifier: Union[str, SessionItem], terminal_id: int,
     ) -> None:
+        if daemon_lost(terminal, child_status) and self.restart_lost_session(
+            terminal, terminal_id, identifier
+        ):
+            return
         if not self.lifecycle_manager.mark_terminal_closing(terminal_id):
             return
 
@@ -378,6 +383,10 @@ class SSHLifecycleMixin:
     # ── EOF Handler ───────────────────────────────────────────────
 
     def _on_eof(self, terminal, identifier, terminal_id: int) -> None:
+        # A kept-open tab's client is a watched child: its child-exited carries
+        # the status that tells a lost daemon from a shell that exited.
+        if getattr(terminal, "_ptyd_session", None):
+            return
         self._on_child_exited(terminal, 0, identifier, terminal_id)
 
     # ── Session Operations ────────────────────────────────────────

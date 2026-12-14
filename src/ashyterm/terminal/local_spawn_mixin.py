@@ -256,6 +256,9 @@ class LocalSpawnMixin:
                 "type": spawn_type,
                 "terminal": terminal,
                 "highlight_proxy": proxy,
+                # GLib reaps this child (watch_child). Dropped, the Popen would
+                # be reaped by the next subprocess call, losing its exit status.
+                "popen": proc,
             }
             if temp_dir_path:
                 process_info["temp_dir_path"] = temp_dir_path

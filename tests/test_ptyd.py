@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from ashyterm.ptyd import screens, wire
+from ashyterm.ptyd import attach as attach_client, screens, wire
 
 SRC = str(Path(__file__).resolve().parent.parent / "src")
 
@@ -28,7 +28,8 @@ def daemon(daemon_process):
 def daemon_process():
     # A Unix socket path holds ~108 bytes; pytest's tmp_path can be longer.
     short = Path(tempfile.mkdtemp(prefix="ptyd-", dir="/tmp"))
-    path = short / "ptyd.sock"
+    # Where wire.socket_path() looks with XDG_RUNTIME_DIR=short.
+    path = short / "ashyterm" / "ptyd.sock"
     proc = subprocess.Popen(
         [sys.executable, "-m", "ashyterm.ptyd.daemon", str(path)],
         env={**os.environ, "PYTHONPATH": SRC},
@@ -206,6 +207,30 @@ def test_upgrade_keeps_sessions_and_clients(daemon):
     tab.close()
 
 
+@pytest.mark.parametrize(("owner", "returncode"), [(True, -attach_client.DAEMON_LOST), (False, 1)])
+def test_lost_daemon_ends_client(daemon_process, owner, returncode):
+    """Guards: recovery: a tab's client tells the app its daemon is gone (the
+    tab then starts the session again), unlike a shell that exited."""
+    path, server = daemon_process
+    session = new_shell(path)
+    client = subprocess.Popen(
+        [sys.executable, "-m", "ashyterm.ptyd.attach", *(["--owner"] if owner else []), session],
+        env={**os.environ, "PYTHONPATH": SRC, "XDG_RUNTIME_DIR": str(path.parent.parent)},
+        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    try:
+        deadline = time.monotonic() + 5
+        while not wire.list_sessions(path)[0]["clients"] and time.monotonic() < deadline:
+            time.sleep(0.05)
+        server.kill()
+        server.wait(timeout=5)
+        assert client.wait(timeout=5) == returncode
+    finally:
+        client.kill()
+        client.wait()
+        client.stdin.close()
+
+
 def test_close_ends_session_and_tells_clients(daemon):
     session = new_shell(daemon)
     sock, rest = attach(daemon, session)
@@ -251,7 +276,6 @@ def test_idle_client_sends_resizes_at_once(monkeypatch):
     import signal
     import threading
 
-    from ashyterm.ptyd import attach as attach_client
 
     size = [(40, 120)]
     monkeypatch.setattr(attach_client, "terminal_size", lambda: size[0])
