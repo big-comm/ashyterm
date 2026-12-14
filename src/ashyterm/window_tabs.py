@@ -34,8 +34,11 @@ class WindowTabsMixin:
             close_after_execute=close_after_execute,
         )
 
-    def create_ssh_tab(self, ssh_target: str) -> Any:
-        """Public method to parse an SSH target string and create a tab."""
+    def create_ssh_tab(
+        self, ssh_target: str, remote_command: Optional[str] = None
+    ) -> Any:
+        """Parse an SSH target string and open a tab on it; ``remote_command``
+        runs on the host in place of its shell."""
         try:
             remote_path = None
             if "/" in ssh_target:
@@ -62,7 +65,12 @@ class WindowTabsMixin:
             session = SessionItem(
                 name=session_name, session_type="ssh", user=user, host=host, port=port
             )
-            initial_command = f"cd '{remote_path}'" if remote_path else None
+            commands = []
+            if remote_path:
+                commands.append(f"cd '{remote_path}'")
+            if remote_command:
+                commands.append(f"exec {remote_command}")
+            initial_command = "; ".join(commands) or None
             return self.tab_manager.create_ssh_tab(
                 session, initial_command=initial_command
             )
