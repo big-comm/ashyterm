@@ -486,7 +486,8 @@ class Daemon:
         session = Session(argv, cwd, env, rows, cols, str(request.get("title") or ""), screen)
         session.keep_screen = session.screen_changed = bool(request.get("keep_screen"))
         if restored:
-            screens.remove(str(request["restore"]))
+            # The old screen stays until the app's saved tabs name the new
+            # session (forget_screens): the app may die before it saves them.
             session.typeahead = self._restored_command(restored)
             session.typeahead_until = time.monotonic() + TYPEAHEAD_WAIT
         self.sessions[session.id] = session

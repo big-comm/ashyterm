@@ -406,7 +406,7 @@ def test_restored_command_waits_for_enter(daemon):
     sock, output = restore(daemon, b"old-output\r\n", ["touch", str(marker)], f"touch {marker}".encode())
     assert b"old-output" in output
     assert b"restored-note" in output
-    assert screens.load("0123abcd") is None, "the saved screen is used once"
+    assert screens.load("0123abcd"), "kept until the app's saved tabs name the new session"
     time.sleep(0.3)
     assert not marker.exists()
 
@@ -416,6 +416,25 @@ def test_restored_command_waits_for_enter(daemon):
         time.sleep(0.05)
     assert marker.exists()
     sock.close()
+
+
+def test_forget_keeps_named_and_running_screens(daemon, monkeypatch):
+    """Guards: persisted data: a restored screen stays until the saved tabs
+    stop naming it, so an app that died before saving still finds it."""
+    from ashyterm.ptyd import shell
+
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(daemon.parent.parent))
+    monkeypatch.setattr(shell, "is_flatpak", lambda: False)
+    screens.save("4567cdef", b"named", "/", [], [])
+    sock, _ = restore(daemon, b"old", [], b"restored-note")
+    sock.close()
+    (running,) = [s["id"] for s in wire.list_sessions(daemon)]
+    screens.save(running, b"new", "/", [], [])
+
+    shell.forget_screens({"4567cdef"})
+
+    assert screens.load("0123abcd") is None
+    assert screens.load("4567cdef") and screens.load(running)
 
 
 @pytest.mark.parametrize(
