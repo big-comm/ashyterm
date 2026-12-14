@@ -328,14 +328,14 @@ def test_exit_read_after_write_fails(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("pumps", "running", "result", "joins"),
+    ("pumps", "running", "result", "joins", "clears"),
     [
-        ([None, 5], True, 5, 2),
-        ([None], False, None, 1),
-        ([OSError(), OSError(), OSError()], True, None, 3),
+        ([None, 5], True, 5, 2, 1),
+        ([None], False, None, 1, 0),
+        ([OSError(), OSError(), OSError()], True, None, 3, 0),
     ],
 )
-def test_dropped_client_joins_again(monkeypatch, pumps, running, result, joins):
+def test_dropped_client_joins_again(monkeypatch, capfdbinary, pumps, running, result, joins, clears):
     """Guards: regression: a client the daemon dropped for falling behind took
     it for a lost daemon, and the tab started a second copy of a live session."""
     joined = []
@@ -356,6 +356,7 @@ def test_dropped_client_joins_again(monkeypatch, pumps, running, result, joins):
         monkeypatch.setattr(attach_client.sys, "stdin", null)
         assert attach_client.attach("ab12cd34", owner=True) == result
     assert len(joined) == joins
+    assert capfdbinary.readouterr().out.count(attach_client.CLEAR_ALL) == clears
 
 
 def test_attach_without_daemon_is_lost(monkeypatch):

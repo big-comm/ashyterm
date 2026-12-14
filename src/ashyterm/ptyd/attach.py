@@ -33,6 +33,8 @@ from . import wire
 START_TIMEOUT = 5.0
 # Joins in a row that may fail before the session counts as lost.
 JOIN_ATTEMPTS = 3
+# Cursor home, then clear the screen and the scrollback.
+CLEAR_ALL = b"\x1b[H\x1b[2J\x1b[3J"
 
 # A tab's client ends by this signal when the daemon went away while its
 # session still ran, so the tab starts the session again from its saved screen
@@ -150,6 +152,7 @@ def attach(session_id: str, owner: bool = False) -> Optional[int]:
     stdin = sys.stdin.fileno()
     saved = termios.tcgetattr(stdin) if os.isatty(stdin) else None
     failures = 0
+    rejoining = False
     try:
         while failures < JOIN_ATTEMPTS:
             try:
@@ -164,10 +167,14 @@ def attach(session_id: str, owner: bool = False) -> Optional[int]:
                 failures = 0
                 if saved:
                     tty.setraw(stdin)
+                if rejoining:
+                    # The replay that follows repeats what is on screen.
+                    os.write(sys.stdout.fileno(), CLEAR_ALL)
                 with sock:
                     code = pump(sock, stdin, rest)
             if code is not None or not session_running(session_id):
                 return code
+            rejoining = True
         return None
     finally:
         if saved:
@@ -192,7 +199,7 @@ def join(session_id: str, owner: bool) -> Tuple[socket.socket, bytes]:
 def session_running(session_id: str) -> bool:
     try:
         return any(s["id"] == session_id for s in wire.list_sessions())
-    except (OSError, RuntimeError, wire.ProtocolError):
+    except (OSError, RuntimeError, ValueError, wire.ProtocolError):
         return False
 
 
