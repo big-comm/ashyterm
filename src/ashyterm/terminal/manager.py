@@ -394,6 +394,10 @@ class TerminalManager(SSHLifecycleMixin, URLHandlerMixin):
             GLib.idle_add(self._apply_cwd_updates, updates)
 
     def _on_manual_ssh_state_changed(self, terminal: Vte.Terminal):
+        # VTE keeps the directory the remote shell reported after ssh ends,
+        # and a local shell may report none: set it aside until another comes.
+        in_ssh = self.manual_ssh_tracker.get_ssh_target(terminal.terminal_id)
+        terminal._remote_directory_uri = None if in_ssh else terminal.get_current_directory_uri()
         _sync_manual_ssh_drop_impl(self, terminal)
         self._update_title(terminal)
         return False
@@ -505,6 +509,8 @@ class TerminalManager(SSHLifecycleMixin, URLHandlerMixin):
         files emit it. Over a manual SSH the local directory is not the
         terminal's, so none is given then."""
         uri = terminal.get_current_directory_uri()
+        if uri == getattr(terminal, "_remote_directory_uri", None):
+            uri = None
         directory = parse_directory_uri(uri, self.osc7_tracker.parser) if uri else None
         last_cwd = getattr(terminal, "_last_polled_cwd", None)
         terminal_id = getattr(terminal, "terminal_id", None)

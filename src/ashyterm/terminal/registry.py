@@ -13,6 +13,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Vte", "3.91")
 from gi.repository import GLib, Vte
 
+from ..ptyd.shell import shell_pid
 from ..sessions.models import SessionItem
 from ..utils.logger import get_logger
 from .ssh_process_detection import find_ssh_process
@@ -127,11 +128,13 @@ class ManualSSHTracker:
                 )
 
     def _get_terminal_pid(self, terminal_id: int) -> Optional[int]:
-        """Get the process ID for a local terminal."""
+        """The shell's pid for a local terminal: ssh runs under it, not under
+        the client of a tab whose shell the PTY daemon keeps."""
         terminal_info = self.registry.get_terminal_info(terminal_id)
         if not terminal_info or terminal_info.get("type") != "local":
             return None
-        return terminal_info.get("process_id")
+        terminal = self._tracked_terminals[terminal_id]["terminal_ref"]()
+        return shell_pid(terminal, terminal_info.get("process_id"))
 
     def _check_ssh_state(
         self, terminal_id: int, state: dict, pid: int, psutil_mod

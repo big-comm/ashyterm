@@ -55,3 +55,27 @@ def test_directory_falls_back_to_polled_cwd(uri, polled, ssh_target, path):
     manager._cached_hostname = "host"
     directory = manager.terminal_directory(_Terminal(uri, polled))
     assert (directory.path if directory else None) == path
+
+
+def test_remote_directory_dropped_after_ssh_ends(monkeypatch):
+    """Guards: regression: after a manual ssh ended, the tab kept the
+    directory the remote shell reported until a local one came."""
+    import ashyterm.terminal.manager as manager_module
+
+    monkeypatch.setattr(manager_module, "_sync_manual_ssh_drop_impl", lambda manager, terminal: None)
+    manager = TerminalManager.__new__(TerminalManager)
+    manager.osc7_tracker = get_osc7_tracker()
+    manager.manual_ssh_tracker = _ManualSsh("user@server")
+    manager._cached_hostname = "host"
+    monkeypatch.setattr(manager, "_update_title", lambda terminal: None)
+    terminal = _Terminal("file://server/srv/www", "/home/user")
+
+    manager._on_manual_ssh_state_changed(terminal)
+    assert manager.terminal_directory(terminal).path == "/srv/www"
+
+    manager.manual_ssh_tracker.target = None
+    manager._on_manual_ssh_state_changed(terminal)
+    assert manager.terminal_directory(terminal).path == "/home/user"
+
+    terminal._uri = "file://host/tmp"
+    assert manager.terminal_directory(terminal).path == "/tmp"
