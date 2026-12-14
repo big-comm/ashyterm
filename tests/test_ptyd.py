@@ -335,13 +335,15 @@ def test_exit_read_after_write_fails(monkeypatch):
     ("pumps", "running", "result", "joins", "clears"),
     [
         ([None, 5], True, 5, 2, 1),
-        ([None], False, None, 1, 0),
-        ([OSError(), OSError(), OSError()], True, None, 3, 0),
+        ([None], False, 1, 1, 0),
+        ([None, OSError(), OSError(), OSError()], None, None, 4, 0),
+        ([OSError(), OSError(), OSError()], True, 1, 3, 0),
     ],
 )
 def test_dropped_client_joins_again(monkeypatch, capfdbinary, pumps, running, result, joins, clears):
-    """Guards: regression: a client the daemon dropped for falling behind took
-    it for a lost daemon, and the tab started a second copy of a live session."""
+    """Guards: regression: a client the daemon dropped took it for a lost
+    daemon, and the tab started a second copy of a live session or reopened
+    one that had ended."""
     joined = []
 
     def join(session_id, owner):

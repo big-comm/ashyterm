@@ -154,7 +154,7 @@ def attach(session_id: str, owner: bool = False) -> Optional[int]:
     failures = 0
     rejoining = False
     try:
-        while failures < JOIN_ATTEMPTS:
+        while True:
             try:
                 sock, rest = join(session_id, owner)
             except (OSError, wire.ProtocolError):
@@ -172,10 +172,19 @@ def attach(session_id: str, owner: bool = False) -> Optional[int]:
                     os.write(sys.stdout.fileno(), CLEAR_ALL)
                 with sock:
                     code = pump(sock, stdin, rest)
-            if code is not None or not session_running(session_id):
+            if code is not None:
                 return code
+            running = session_running(session_id)
+            if running is False:
+                # Ended while we were cut off, so its exit status never came.
+                print("ashyterm-attach: the session ended", file=sys.stderr)
+                return 1
+            if failures >= JOIN_ATTEMPTS:
+                if running is None:
+                    return None
+                print("ashyterm-attach: could not join the session", file=sys.stderr)
+                return 1
             rejoining = True
-        return None
     finally:
         if saved:
             termios.tcsetattr(stdin, termios.TCSADRAIN, saved)
@@ -196,11 +205,13 @@ def join(session_id: str, owner: bool) -> Tuple[socket.socket, bytes]:
     return sock, rest
 
 
-def session_running(session_id: str) -> bool:
+def session_running(session_id: str) -> Optional[bool]:
+    """Whether the daemon still runs the session; None when it does not answer."""
     try:
-        return any(s["id"] == session_id for s in wire.list_sessions())
+        sessions = wire.ask({"op": "list"})["sessions"]
     except (OSError, RuntimeError, ValueError, wire.ProtocolError):
-        return False
+        return None
+    return any(s["id"] == session_id for s in sessions)
 
 
 def pump(sock: socket.socket, stdin: int, rest: bytes) -> Optional[int]:
