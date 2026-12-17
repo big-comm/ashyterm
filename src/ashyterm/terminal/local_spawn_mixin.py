@@ -249,7 +249,14 @@ class LocalSpawnMixin:
             if not proxy.start(pid):
                 self.logger.error(f"Failed to start highlight proxy for {spawn_type}")
                 os.close(master_fd)
+                session = getattr(terminal, "_ptyd_session", None)
+                if session:
+                    # The plain spawn that follows joins this session, not another.
+                    terminal._ptyd_reattach = {"id": session, "pid": terminal._ptyd_shell_pid}
                 return None
+            # GLib reaps this child (watch_child). A Popen dropped while it runs
+            # is waited for by the next subprocess call, taking its exit status.
+            proc.returncode = 0
 
             process_info: Dict[str, Any] = {
                 "name": process_name,

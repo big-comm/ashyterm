@@ -500,9 +500,7 @@ class FileManager(FileSearchMixin, FileTransferMixin, GObject.Object):
         if not self.bound_terminal:
             return None
         try:
-            directory = parse_directory_uri(
-                self.bound_terminal.get_current_directory_uri()
-            )
+            directory = self.terminal_manager.terminal_directory(self.bound_terminal)
             if directory:
                 return directory.path
         except Exception as e:

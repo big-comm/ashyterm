@@ -45,3 +45,22 @@ def test_same_nonzero_child_count_detects_new_ssh_session() -> None:
     tracker._check_ssh_state(4, state, 123, psutil_module)
 
     tracker._update_ssh_state.assert_called_once_with(4, state, "root@node", True)
+
+
+class _Terminal:
+    pass
+
+
+def test_kept_open_tab_checks_its_shell() -> None:
+    """Guards: regression: a tab whose shell the PTY daemon keeps runs a
+    client, so ssh is a child of the shell's pid, not of the tab's."""
+    registry = MagicMock()
+    registry.get_terminal_info.return_value = {"type": "local", "process_id": 100}
+    tracker = ManualSSHTracker(registry, MagicMock())
+    kept, plain = _Terminal(), _Terminal()
+    kept._ptyd_shell_pid = 200
+    tracker.track(4, kept)
+    tracker.track(5, plain)
+
+    assert tracker._get_terminal_pid(4) == 200
+    assert tracker._get_terminal_pid(5) == 100

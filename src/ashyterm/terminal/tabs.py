@@ -20,7 +20,6 @@ from ..settings.manager import SettingsManager as SettingsManagerType
 from ..utils.accessibility import set_label as a11y_label
 from ..utils.icons import icon_button
 from ..utils.logger import get_logger
-from ..utils.osc7 import parse_directory_uri
 from ..utils.sound import SOUND_NONE, play_notification_sound
 from ..utils.translation_utils import _
 from .banner_manager import BannerManager
@@ -944,7 +943,7 @@ class TabManager:
 
     def _get_terminal_working_directory(self, terminal: Vte.Terminal) -> Optional[str]:
         """Returns the terminal's current working directory path, if available."""
-        directory = parse_directory_uri(terminal.get_current_directory_uri())
+        directory = self.terminal_manager.terminal_directory(terminal)
         return directory.path if directory else None
 
     def _is_widget_in_filemanager(self, widget: Gtk.Widget) -> bool:
@@ -1308,10 +1307,7 @@ class TabManager:
                 terminals = self.get_all_terminals_in_page(page)
                 if terminals:
                     main_terminal = terminals[0]
-                    directory = parse_directory_uri(
-                        main_terminal.get_current_directory_uri(),
-                        self.terminal_manager.osc7_tracker.parser,
-                    )
+                    directory = self.terminal_manager.terminal_directory(main_terminal)
                     if directory:
                         self.set_tab_title(page, directory.display_path)
                     else:

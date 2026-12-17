@@ -72,16 +72,19 @@ def test_osc7_corpus_entry(corpus_path: Path):
 class TestDisplayPath:
     """OSC7Parser._create_display_path home-folder and depth rules."""
 
-    def test_home_replaced_with_tilde(self, monkeypatch, tmp_path):
+    @pytest.mark.parametrize(
+        ("path", "shown"),
+        [
+            ("/home/alice", "~"),
+            ("/home/alice/src", "~/src"),
+            ("/home/alice2", "/home/alice2"),
+            ("/home/alice-old/x", "/home/alice-old/x"),
+        ],
+    )
+    def test_home_shown_as_tilde(self, monkeypatch, path, shown):
         parser = OSC7Parser()
-        monkeypatch.setattr(parser, "_home_path", str(tmp_path))
-        result = parser._create_display_path(f"{tmp_path}/projects")
-        assert result == "~/projects"
-
-    def test_exact_home_preserved_as_is(self, monkeypatch, tmp_path):
-        parser = OSC7Parser()
-        monkeypatch.setattr(parser, "_home_path", str(tmp_path))
-        assert parser._create_display_path(str(tmp_path)) == str(tmp_path)
+        monkeypatch.setattr(parser, "_home_path", "/home/alice")
+        assert parser._create_display_path(path) == shown
 
     def test_deep_path_shortened(self):
         parser = OSC7Parser()

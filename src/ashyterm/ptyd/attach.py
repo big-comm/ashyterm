@@ -26,11 +26,20 @@ import termios
 import time
 import tty
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Tuple
 
 from . import wire
 
 START_TIMEOUT = 5.0
+# Joins in a row that may fail before the session counts as lost.
+JOIN_ATTEMPTS = 3
+# Cursor home, then clear the screen and the scrollback.
+CLEAR_ALL = b"\x1b[H\x1b[2J\x1b[3J"
+
+# A tab's client ends by this signal when the daemon went away while its
+# session still ran, so the tab starts the session again from its saved screen
+# instead of closing. Exit codes can't say it: they are the shell's.
+DAEMON_LOST = signal.SIGUSR1
 
 
 def ensure_daemon() -> None:
@@ -136,58 +145,138 @@ def system_lang() -> str:
     return ""
 
 
-def attach(session_id: str, owner: bool = False) -> int:
-    """Bridge this terminal to the session until it ends or we're cut off."""
-    rows, cols = terminal_size()
-    sock = wire.connect()
-    sock.sendall(wire.encode_line({"op": "attach", "id": session_id, "rows": rows, "cols": cols, "owner": owner}))
-    answer, rest = wire.read_line(sock)
-    if not answer.get("ok"):
-        print(answer.get("error") or "could not join the session", file=sys.stderr)
-        return 1
+def attach(session_id: str, owner: bool = False) -> Optional[int]:
+    """Bridge this terminal to the session until it ends or we're cut off;
+    None when the daemon went away first. Dropped while the session still
+    runs (the client fell behind, or the daemon was upgrading), it joins again."""
     stdin = sys.stdin.fileno()
     saved = termios.tcgetattr(stdin) if os.isatty(stdin) else None
-    if saved:
-        tty.setraw(stdin)
+    failures = 0
+    rejoining = False
     try:
-        return pump(sock, stdin, rest)
+        while True:
+            try:
+                sock, rest = join(session_id, owner)
+            except (OSError, wire.ProtocolError):
+                failures += 1
+                code = None
+            except RuntimeError as error:
+                print(error, file=sys.stderr)
+                return 1
+            else:
+                failures = 0
+                if saved:
+                    tty.setraw(stdin)
+                if rejoining:
+                    # The replay that follows repeats what is on screen.
+                    os.write(sys.stdout.fileno(), CLEAR_ALL)
+                with sock:
+                    code = pump(sock, stdin, rest)
+            if code is not None:
+                return code
+            running = session_running(session_id)
+            if running is False:
+                # Ended while we were cut off, so its exit status never came.
+                print("ashyterm-attach: the session ended", file=sys.stderr)
+                return 1
+            if failures >= JOIN_ATTEMPTS:
+                if running is None:
+                    return None
+                print("ashyterm-attach: could not join the session", file=sys.stderr)
+                return 1
+            rejoining = True
     finally:
         if saved:
             termios.tcsetattr(stdin, termios.TCSADRAIN, saved)
 
 
-def pump(sock: socket.socket, stdin: int, rest: bytes) -> int:
-    resized = []
-    signal.signal(signal.SIGWINCH, lambda *_: resized.append(True))
+def join(session_id: str, owner: bool) -> Tuple[socket.socket, bytes]:
+    rows, cols = terminal_size()
+    sock = wire.connect()
+    try:
+        sock.sendall(wire.encode_line({"op": "attach", "id": session_id, "rows": rows, "cols": cols, "owner": owner}))
+        answer, rest = wire.read_line(sock)
+    except (OSError, wire.ProtocolError):
+        sock.close()
+        raise
+    if not answer.get("ok"):
+        sock.close()
+        raise RuntimeError(answer.get("error") or "could not join the session")
+    return sock, rest
+
+
+def session_running(session_id: str) -> Optional[bool]:
+    """Whether the daemon still runs the session; None when it does not answer."""
+    try:
+        sessions = wire.ask({"op": "list"})["sessions"]
+    except (OSError, RuntimeError, ValueError, wire.ProtocolError):
+        return None
+    return any(s["id"] == session_id for s in sessions)
+
+
+def pump(sock: socket.socket, stdin: int, rest: bytes) -> Optional[int]:
+    # Starts set: a resize before this handler existed was lost, so the size
+    # goes out once now (the daemon ignores it when unchanged).
+    resized = [True]
+    previous_handler = signal.signal(signal.SIGWINCH, lambda *_: resized.append(True))
+    # A signal does not interrupt select() (PEP 475): the byte Python writes
+    # here for it wakes the loop, so a resize goes out while nothing is typed.
+    wake_read, wake_write = socket.socketpair()
+    wake_write.setblocking(False)
+    signal.set_wakeup_fd(wake_write.fileno(), warn_on_full_buffer=False)
     frames = wire.FrameBuffer()
     selector = selectors.DefaultSelector()
     selector.register(stdin, selectors.EVENT_READ)
     selector.register(sock, selectors.EVENT_READ)
+    selector.register(wake_read, selectors.EVENT_READ)
     exit_code: Optional[int] = None
     pending = rest
-    while exit_code is None:
-        if resized:
-            resized.clear()
-            sock.sendall(wire.frame(wire.RESIZE, wire.resize_payload(*terminal_size())))
-        if pending:
-            exit_code = write_frames(frames, pending)
-            pending = b""
-            continue
-        try:
-            events = selector.select()
-        except InterruptedError:
-            continue
-        for key, _ in events:
-            if key.fileobj == stdin:
-                data = os.read(stdin, 65536)
-                if not data:
-                    return 0
-                sock.sendall(wire.frame(wire.INPUT, data))
-            else:
-                pending = sock.recv(65536)
-                if not pending:
-                    return 0
-    return exit_code
+    try:
+        while exit_code is None:
+            if pending:
+                exit_code = write_frames(frames, pending)
+                pending = b""
+                continue
+            if resized:
+                resized.clear()
+                sock.sendall(wire.frame(wire.RESIZE, wire.resize_payload(*terminal_size())))
+            for key, _ in selector.select():
+                if key.fileobj == wake_read:
+                    wake_read.recv(4096)
+                elif key.fileobj == stdin:
+                    data = os.read(stdin, 65536)
+                    if not data:
+                        return 0
+                    sock.sendall(wire.frame(wire.INPUT, data))
+                else:
+                    pending = sock.recv(65536)
+                    if not pending:
+                        return None
+        return exit_code
+    except (BrokenPipeError, ConnectionResetError):
+        # A write can fail after the daemon sent the session's exit and closed.
+        return read_exit(sock, frames, pending)
+    finally:
+        signal.set_wakeup_fd(-1)
+        signal.signal(signal.SIGWINCH, previous_handler)
+        selector.close()
+        wake_read.close()
+        wake_write.close()
+
+
+def read_exit(sock: socket.socket, frames: wire.FrameBuffer, chunk: bytes) -> Optional[int]:
+    """The exit code among what the daemon still sent; None when it went
+    away without one."""
+    try:
+        while True:
+            exit_code = write_frames(frames, chunk)
+            if exit_code is not None:
+                return exit_code
+            chunk = sock.recv(65536)
+            if not chunk:
+                return None
+    except ConnectionResetError:
+        return None
 
 
 def write_frames(frames: wire.FrameBuffer, chunk: bytes) -> Optional[int]:
@@ -213,7 +302,14 @@ def main() -> None:
         print_sessions(args.json)
         return
     session_id = new_session() if args.session == "new" else args.session
-    sys.exit(attach(session_id, args.owner))
+    code = attach(session_id, args.owner)
+    if code is None:
+        if args.owner:
+            signal.signal(DAEMON_LOST, signal.SIG_DFL)
+            os.kill(os.getpid(), DAEMON_LOST)
+        print("ashyterm-attach: the terminal daemon stopped", file=sys.stderr)
+        code = 1
+    sys.exit(code)
 
 
 if __name__ == "__main__":

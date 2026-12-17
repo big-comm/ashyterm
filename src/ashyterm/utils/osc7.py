@@ -64,11 +64,8 @@ class OSC7Parser:
             if not path or path == "/":
                 return "/"
 
-            if path.startswith(self._home_path):
-                if path == self._home_path:
-                    return path
-                else:
-                    return "~" + path[len(self._home_path) :]
+            if path == self._home_path or path.startswith(self._home_path + "/"):
+                return "~" + path[len(self._home_path) :]
 
             path_parts = path.split("/")
             if len(path_parts) > 4:

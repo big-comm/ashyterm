@@ -23,6 +23,7 @@ gi.require_version("Vte", "3.91")
 from gi.repository import Adw, GLib, Gtk, Vte
 
 from ..sessions.models import SessionItem
+from ..utils.flatpak_host import is_flatpak
 from ..utils.logger import get_logger
 from .terminal_body import get_terminal_scroll_host, get_terminal_scrolled_window
 
@@ -78,6 +79,9 @@ class TabRestoreController:
 
         self.manager.set_active_tab(tab_widget)
         self.manager._schedule_terminal_focus(first_terminal)
+        # Pane headers too: the poll skips a directory the restore already set.
+        for term in terminals:
+            self.manager.terminal_manager._update_title(term)
         self.manager.update_all_tab_titles()
 
         if self.manager.on_tab_count_changed:
@@ -222,13 +226,19 @@ class TabRestoreController:
         )
         window = self.manager.terminal_manager.parent_window
         kept = getattr(window, "_kept_sessions", {}).pop(ptyd_session, None) if ptyd_session else None
-        return self.manager.terminal_manager.create_local_terminal(
+        terminal = self.manager.terminal_manager.create_local_terminal(
             session=session,
             title=title,
             working_directory=working_dir,
             kept_session=kept,
             restore_session=None if kept else ptyd_session,
         )
+        # The tab shows this directory until the process poll reads the real
+        # one; under Flatpak nothing polls, so it would never be corrected.
+        directory = (kept or {}).get("cwd") or working_dir
+        if terminal and directory and not is_flatpak():
+            terminal._last_polled_cwd = directory
+        return terminal
 
     def recreate_paned_node(self, node: dict) -> Optional[Gtk.Widget]:
         """Rebuild a split pane from a serialized node."""

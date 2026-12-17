@@ -5,6 +5,7 @@ that session; the shell's own pid is kept on the terminal for the cwd and
 
 from __future__ import annotations
 
+import os
 import sys
 from typing import Any, Dict, List, Set
 
@@ -12,7 +13,7 @@ from ..utils.flatpak_host import is_flatpak
 from ..utils.logger import get_logger
 from ..utils.translation_utils import _
 from . import screens, wire
-from .attach import ensure_daemon, package_root
+from .attach import DAEMON_LOST, ensure_daemon, package_root
 
 logger = get_logger("ashyterm.ptyd")
 
@@ -33,6 +34,8 @@ def persistent_shell_command(
     daemon can't own: the command is returned as is. When the daemon can't
     start, the tab gets a plain shell and the failure is logged.
     """
+    # Set again on joining a session; a tab that gets none keeps no stale one.
+    terminal._ptyd_session = terminal._ptyd_shell_pid = None
     if is_flatpak():
         return command
     kept = getattr(terminal, "_ptyd_reattach", None)
@@ -113,6 +116,16 @@ def forget_screens(keep: Set[str]) -> None:
 def shell_pid(terminal: Any, fallback: int) -> int:
     """The shell's pid: the daemon's, for a kept-open tab."""
     return getattr(terminal, "_ptyd_shell_pid", None) or fallback
+
+
+def daemon_lost(terminal: Any, wait_status: int) -> bool:
+    """Whether a kept-open tab's client ended because the daemon went away
+    while the session still ran."""
+    return bool(
+        getattr(terminal, "_ptyd_session", None)
+        and os.WIFSIGNALED(wait_status)
+        and os.WTERMSIG(wait_status) == DAEMON_LOST
+    )
 
 
 def end_session(terminal: Any) -> None:

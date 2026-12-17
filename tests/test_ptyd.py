@@ -3,6 +3,7 @@ client gets the replay, and input and close reach the shell."""
 
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -13,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from ashyterm.ptyd import screens, wire
+from ashyterm.ptyd import attach as attach_client, screens, wire
 
 SRC = str(Path(__file__).resolve().parent.parent / "src")
 
@@ -27,7 +28,8 @@ def daemon(daemon_process):
 def daemon_process():
     # A Unix socket path holds ~108 bytes; pytest's tmp_path can be longer.
     short = Path(tempfile.mkdtemp(prefix="ptyd-", dir="/tmp"))
-    path = short / "ptyd.sock"
+    # Where wire.socket_path() looks with XDG_RUNTIME_DIR=short.
+    path = short / "ashyterm" / "ptyd.sock"
     proc = subprocess.Popen(
         [sys.executable, "-m", "ashyterm.ptyd.daemon", str(path)],
         env={**os.environ, "PYTHONPATH": SRC},
@@ -145,6 +147,27 @@ def test_tab_keeps_its_size_while_a_phone_looks(daemon):
     phone.close()
 
 
+def test_exit_watched_by_phone_spares_other_sessions(daemon):
+    """Guards: regression: a session ending with a second client attached
+    resized its closed PTY, and the daemon died with every shell."""
+    other = new_shell(daemon)
+    session = new_shell(daemon)
+    tab, rest = join(daemon, session, 40, 160, owner=True)
+    phone, phone_rest = join(daemon, session, 20, 45, owner=False)
+    tab.sendall(wire.frame(wire.INPUT, b"exit 3\n"))
+    assert read_until(tab, rest, b"\0never\0")[1] == 3
+    assert read_until(phone, phone_rest, b"\0never\0")[1] == 3
+    tab.close()
+    phone.close()
+
+    assert [s["id"] for s in wire.list_sessions(daemon)] == [other]
+    sock, rest = attach(daemon, other)
+    sock.sendall(wire.frame(wire.INPUT, b"echo alive-$((2+2))\n"))
+    output, _ = read_until(sock, rest, b"alive-4")
+    assert b"alive-4" in output
+    sock.close()
+
+
 def test_upgrade_keeps_sessions_and_clients(daemon):
     from ashyterm.ptyd.daemon import CODE
 
@@ -184,12 +207,55 @@ def test_upgrade_keeps_sessions_and_clients(daemon):
     tab.close()
 
 
+@pytest.mark.parametrize(("owner", "returncode"), [(True, -attach_client.DAEMON_LOST), (False, 1)])
+def test_lost_daemon_ends_client(daemon_process, owner, returncode):
+    """Guards: recovery: a tab's client tells the app its daemon is gone (the
+    tab then starts the session again), unlike a shell that exited."""
+    path, server = daemon_process
+    session = new_shell(path)
+    client = subprocess.Popen(
+        [sys.executable, "-m", "ashyterm.ptyd.attach", *(["--owner"] if owner else []), session],
+        env={**os.environ, "PYTHONPATH": SRC, "XDG_RUNTIME_DIR": str(path.parent.parent)},
+        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    try:
+        deadline = time.monotonic() + 5
+        while not wire.list_sessions(path)[0]["clients"] and time.monotonic() < deadline:
+            time.sleep(0.05)
+        server.kill()
+        server.wait(timeout=5)
+        assert client.wait(timeout=5) == returncode
+    finally:
+        client.kill()
+        client.wait()
+        client.stdin.close()
+
+
 def test_close_ends_session_and_tells_clients(daemon):
     session = new_shell(daemon)
     sock, rest = attach(daemon, session)
     wire.ask({"op": "close", "id": session}, daemon)
     _, code = read_until(sock, rest, b"\0never\0")
+    sock.close()
     assert code is not None
+    assert wire.list_sessions(daemon) == []
+
+
+@pytest.mark.parametrize("upgraded", [False, True])
+def test_close_ends_shell_ignoring_hangup(daemon, upgraded):
+    """Guards: regression: bash loses a SIGHUP that arrives while it starts,
+    so a closed session is hung up again until its shell is gone, also by
+    the daemon that took over from an upgrade."""
+    argv = ["/bin/sh", "-c", "trap '' HUP; echo ready; while :; do sleep 1; done"]
+    session = wire.ask({"op": "new", "argv": argv, "env": SHELL_ENV, "cwd": "/"}, daemon)["id"]
+    sock, rest = attach(daemon, session)
+    read_until(sock, rest, b"ready")
+    wire.ask({"op": "close", "id": session}, daemon)
+    if upgraded:
+        wire.ask({"op": "upgrade"}, daemon)
+    _, code = read_until(sock, b"", b"\0never\0")
+    sock.close()
+    assert code == -signal.SIGKILL
     assert wire.list_sessions(daemon) == []
 
 
@@ -204,6 +270,109 @@ def test_unknown_session_and_bad_requests_refused(daemon):
         answer, _ = wire.read_line(raw)
     assert not answer["ok"]
     assert wire.list_sessions(daemon) == []
+
+
+def test_idle_client_sends_resizes_at_once(monkeypatch):
+    """Guards: regression: the client sent a new size only on its next input or
+    output, so an idle program (an agent waiting for a prompt) kept drawing at
+    the width the tab had when it joined, as did a resize from before the
+    SIGWINCH handler existed."""
+    import threading
+
+    size = [(40, 120)]
+    monkeypatch.setattr(attach_client, "terminal_size", lambda: size[0])
+    client_side, daemon_side = socket.socketpair()
+    read_end, write_end = os.pipe()
+    frames = []
+
+    def daemon():
+        buffer = wire.FrameBuffer()
+        daemon_side.settimeout(5)
+        try:
+            while len(frames) < 2:
+                chunk = daemon_side.recv(65536)
+                frames.extend(buffer.feed(chunk))
+                if len(frames) == 1:
+                    size[0] = (50, 150)
+                    os.kill(os.getpid(), signal.SIGWINCH)
+        except TimeoutError:
+            pass
+        finally:
+            os.close(write_end)
+
+    watcher = threading.Thread(target=daemon)
+    watcher.start()
+    try:
+        assert attach_client.pump(client_side, read_end, b"") == 0
+    finally:
+        watcher.join()
+        os.close(read_end)
+        client_side.close()
+        daemon_side.close()
+    assert frames == [
+        (wire.RESIZE, wire.resize_payload(40, 120)),
+        (wire.RESIZE, wire.resize_payload(50, 150)),
+    ]
+
+
+def test_exit_read_after_write_fails(monkeypatch):
+    """Guards: regression: a resize written after the daemon sent the exit and
+    closed failed, and the client took the exit for a lost daemon."""
+    monkeypatch.setattr(attach_client, "terminal_size", lambda: (24, 80))
+    client_side, daemon_side = socket.socketpair()
+    read_end, write_end = os.pipe()
+    daemon_side.sendall(wire.frame(wire.EXIT, b"3"))
+    daemon_side.close()
+    try:
+        assert attach_client.pump(client_side, read_end, b"") == 3
+    finally:
+        os.close(read_end)
+        os.close(write_end)
+        client_side.close()
+
+
+@pytest.mark.parametrize(
+    ("pumps", "running", "result", "joins", "clears"),
+    [
+        ([None, 5], True, 5, 2, 1),
+        ([None], False, 1, 1, 0),
+        ([None, OSError(), OSError(), OSError()], None, None, 4, 0),
+        ([OSError(), OSError(), OSError()], True, 1, 3, 0),
+    ],
+)
+def test_dropped_client_joins_again(monkeypatch, capfdbinary, pumps, running, result, joins, clears):
+    """Guards: regression: a client the daemon dropped took it for a lost
+    daemon, and the tab started a second copy of a live session or reopened
+    one that had ended."""
+    joined = []
+
+    def join(session_id, owner):
+        joined.append(session_id)
+        outcome = pumps.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        sock, other = socket.socketpair()
+        other.close()
+        return sock, outcome
+
+    monkeypatch.setattr(attach_client, "join", join)
+    monkeypatch.setattr(attach_client, "pump", lambda sock, stdin, rest: rest)
+    monkeypatch.setattr(attach_client, "session_running", lambda session_id: running)
+    with open(os.devnull, encoding="utf-8") as null:
+        monkeypatch.setattr(attach_client.sys, "stdin", null)
+        assert attach_client.attach("ab12cd34", owner=True) == result
+    assert len(joined) == joins
+    assert capfdbinary.readouterr().out.count(attach_client.CLEAR_ALL) == clears
+
+
+def test_attach_without_daemon_is_lost(monkeypatch):
+    def refuse(*_):
+        raise ConnectionRefusedError
+
+    monkeypatch.setattr(attach_client.wire, "connect", refuse)
+    with open(os.devnull, encoding="utf-8") as null:
+        monkeypatch.setattr(attach_client.sys, "stdin", null)
+        assert attach_client.attach("ab12cd34", owner=True) is None
 
 
 def test_frames_reject_oversized_length():
@@ -222,7 +391,7 @@ def test_idle_timer_starts_when_the_last_session_ends(monkeypatch):
     short = Path(tempfile.mkdtemp(prefix="ptyd-", dir="/tmp"))
     server = ptyd.Daemon(short / "s")
     try:
-        server.sessions["busy"] = SimpleNamespace(typeahead=b"", screen_changed=False)
+        server.sessions["busy"] = SimpleNamespace(typeahead=b"", screen_changed=False, next_hang_up=None)
         assert server._should_exit() is False
         assert server._timeout() is None
         clock[0] += 3600.0  # an hour on an open terminal, with no wakeup
@@ -275,7 +444,7 @@ def test_restored_command_waits_for_enter(daemon):
     sock, output = restore(daemon, b"old-output\r\n", ["touch", str(marker)], f"touch {marker}".encode())
     assert b"old-output" in output
     assert b"restored-note" in output
-    assert screens.load("0123abcd") is None, "the saved screen is used once"
+    assert screens.load("0123abcd"), "kept until the app's saved tabs name the new session"
     time.sleep(0.3)
     assert not marker.exists()
 
@@ -285,6 +454,35 @@ def test_restored_command_waits_for_enter(daemon):
         time.sleep(0.05)
     assert marker.exists()
     sock.close()
+
+
+def test_closed_tab_drops_screen_it_came_from(daemon):
+    sock, _ = restore(daemon, b"old", [], b"restored-note")
+    sock.close()
+    (running,) = [s["id"] for s in wire.list_sessions(daemon)]
+
+    wire.ask({"op": "close", "id": running}, daemon)
+
+    assert screens.load("0123abcd") is None, "a closed tab is not to come back"
+
+
+def test_forget_keeps_named_and_running_screens(daemon, monkeypatch):
+    """Guards: persisted data: a restored screen stays until the saved tabs
+    stop naming it, so an app that died before saving still finds it."""
+    from ashyterm.ptyd import shell
+
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(daemon.parent.parent))
+    monkeypatch.setattr(shell, "is_flatpak", lambda: False)
+    screens.save("4567cdef", b"named", "/", [], [])
+    sock, _ = restore(daemon, b"old", [], b"restored-note")
+    sock.close()
+    (running,) = [s["id"] for s in wire.list_sessions(daemon)]
+    screens.save(running, b"new", "/", [], [])
+
+    shell.forget_screens({"4567cdef"})
+
+    assert screens.load("0123abcd") is None
+    assert screens.load("4567cdef") and screens.load(running)
 
 
 @pytest.mark.parametrize(
@@ -311,18 +509,19 @@ def test_resumed_agent_drops_old_frames(daemon):
 QUERIES = [
     b"\x1b[6n", b"\x1b[c", b"\x1b[>c", b"\x1b[?2026$p", b"\x1b[>q", b"\x1b[?u", b"\x1b[14t",
     b"\x1b]11;?\x07", b"\x1b]52;c;?\x1b\\", b"\x1bP$qm\x1b\\",
+    b"\x1b]7;file://h/tmp\x1b\\",
 ]
 ORDINARY = [
     b"\x1b[31m", b"\x1b[2J", b"\x1b[3A", b"\x1b[K", b"\x1b[1;2r", b"\x1b[?25l", b"\x1b[?1049h",
-    b"\x1b[22;0t", b"\x1b]0;title\x07", b"\x1b]7;file://h/tmp\x1b\\", b"\x1b]8;;https://x\x07",
+    b"\x1b[22;0t", b"\x1b]0;title\x07", b"\x1b]8;;https://x\x07",
 ]
 
 
 @pytest.mark.parametrize(("sequence", "kept"), [(q, False) for q in QUERIES] + [(o, True) for o in ORDINARY])
 def test_replay_drops_terminal_queries(sequence, kept):
-    from ashyterm.ptyd.daemon import TERMINAL_QUERY
+    from ashyterm.ptyd.daemon import NOT_REPLAYED
 
-    assert TERMINAL_QUERY.sub(b"", b"a" + sequence + b"b") == (b"a" + sequence + b"b" if kept else b"ab")
+    assert NOT_REPLAYED.sub(b"", b"a" + sequence + b"b") == (b"a" + sequence + b"b" if kept else b"ab")
 
 
 def test_attach_replays_without_queries(daemon):

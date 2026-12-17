@@ -2,6 +2,7 @@
 
 import os
 import threading
+import time
 from functools import lru_cache
 from typing import Any, Callable, Dict, List, Optional, Union
 
@@ -26,6 +27,7 @@ from .paste_flow import TerminalPaste
 from .registry import ManualSSHTracker, TerminalLifecycleManager, TerminalRegistry
 from .scroll_mode_guard import ScrollModeGuard
 from .sftp_open import RemoteFileTarget, resolve_remote_file_target
+from .ssh_cleanup import cleanup_process_tracking
 from .ssh_lifecycle import SSHLifecycleMixin
 from .terminal_config import (
     compute_highlighting_config as _compute_highlighting_config_impl,
@@ -48,6 +50,9 @@ from .terminal_title import (
     ssh_title,
 )
 from .url_handler import URLHandlerMixin
+
+# A tab that loses its PTY daemon again this soon after a restart closes.
+LOST_AGAIN = 30.0
 
 # Lazy imports for heavy modules - loaded on first use
 
@@ -379,12 +384,7 @@ class TerminalManager(SSHLifecycleMixin, URLHandlerMixin):
     def _apply_cwd_updates(self, updates: list[tuple[Vte.Terminal, str]]) -> bool:
         for terminal, cwd in updates:
             terminal._last_polled_cwd = cwd
-            osc7_info = parse_directory_uri(
-                f"file://{self._cached_hostname}{cwd}",
-                self.osc7_tracker.parser,
-            )
-            if osc7_info:
-                self._update_title(terminal, osc7_info)
+            self._update_title(terminal)
         return False
 
     def _on_cwd_poll_done(self, future) -> None:
@@ -397,6 +397,14 @@ class TerminalManager(SSHLifecycleMixin, URLHandlerMixin):
             GLib.idle_add(self._apply_cwd_updates, updates)
 
     def _on_manual_ssh_state_changed(self, terminal: Vte.Terminal):
+        # VTE keeps the directory the remote shell reported after ssh ends,
+        # and a local shell may report none: set it aside until another comes.
+        terminal._remote_directory_uri = None
+        uri = terminal.get_current_directory_uri()
+        reported = parse_directory_uri(uri, self.osc7_tracker.parser) if uri else None
+        in_ssh = self.manual_ssh_tracker.get_ssh_target(terminal.terminal_id)
+        if not in_ssh and reported and reported.hostname not in (self._cached_hostname, "localhost"):
+            terminal._remote_directory_uri = uri
         _sync_manual_ssh_drop_impl(self, terminal)
         self._update_title(terminal)
         return False
@@ -408,10 +416,7 @@ class TerminalManager(SSHLifecycleMixin, URLHandlerMixin):
 
     def _on_directory_uri_changed(self, terminal: Vte.Terminal, _param_spec):
         try:
-            uri = terminal.get_current_directory_uri()
-            osc7_info = parse_directory_uri(uri, self.osc7_tracker.parser)
-            if osc7_info:
-                self._update_title(terminal, osc7_info)
+            self._update_title(terminal)
             self._check_long_command_notification(terminal)
         except Exception as e:
             self.logger.error(f"Directory URI change handling failed: {e}")
@@ -502,6 +507,29 @@ class TerminalManager(SSHLifecycleMixin, URLHandlerMixin):
             return self._get_sftp_display_title(session, terminal)
         return "Terminal"
 
+    def terminal_directory(self, terminal: Vte.Terminal) -> Optional[OSC7Info]:
+        """The directory the shell reported (OSC 7), else the one last read
+        from its process, since a local shell reports none unless its startup
+        files emit it. Over a manual SSH the local directory is not the
+        terminal's, so none is given then."""
+        uri = terminal.get_current_directory_uri()
+        if uri == getattr(terminal, "_remote_directory_uri", None):
+            uri = None
+        directory = parse_directory_uri(uri, self.osc7_tracker.parser) if uri else None
+        last_cwd = getattr(terminal, "_last_polled_cwd", None)
+        terminal_id = getattr(terminal, "terminal_id", None)
+        in_manual_ssh = terminal_id is not None and self.manual_ssh_tracker.get_ssh_target(
+            terminal_id
+        )
+        if directory is None and last_cwd and not in_manual_ssh:
+            directory = self._polled_directory(last_cwd)
+        return directory
+
+    def _polled_directory(self, cwd: str) -> OSC7Info:
+        return OSC7Info(
+            self._cached_hostname, cwd, self.osc7_tracker.parser._create_display_path(cwd)
+        )
+
     def _update_title(
         self, terminal: Vte.Terminal, osc7_info: Optional[OSC7Info] = None
     ):
@@ -513,18 +541,7 @@ class TerminalManager(SSHLifecycleMixin, URLHandlerMixin):
             return
 
         if osc7_info is None:
-            uri = terminal.get_current_directory_uri()
-            if uri:
-                osc7_info = parse_directory_uri(uri, self.osc7_tracker.parser)
-
-        # Fallback: use last polled CWD from /proc/<pid>/cwd.
-        if osc7_info is None:
-            last_cwd = getattr(terminal, "_last_polled_cwd", None)
-            if last_cwd:
-                osc7_info = parse_directory_uri(
-                    f"file://{self._cached_hostname}{last_cwd}",
-                    self.osc7_tracker.parser,
-                )
+            osc7_info = self.terminal_directory(terminal)
 
         new_title = self._compute_terminal_title(
             terminal_info, terminal_id, terminal, osc7_info
@@ -582,28 +599,14 @@ class TerminalManager(SSHLifecycleMixin, URLHandlerMixin):
                 },
             )
 
-            should_highlight, _ = self._compute_highlighting_config(
-                session, is_local=True
+            self._spawn_local(
+                terminal,
+                session,
+                terminal_id,
+                resolved_working_dir,
+                user_data_for_spawn,
+                self._get_precreated_env(working_directory),
             )
-
-            if should_highlight:
-                self._spawn_highlighted_local(
-                    terminal,
-                    session,
-                    user_data_for_spawn,
-                    resolved_working_dir,
-                    terminal_id,
-                )
-            else:
-                precreated_env = self._get_precreated_env(working_directory)
-                self.spawner.spawn_local_terminal(
-                    terminal,
-                    callback=self._on_spawn_callback,
-                    user_data=user_data_for_spawn,
-                    working_directory=resolved_working_dir,
-                    precreated_env=precreated_env,
-                )
-
             self._log_terminal_creation(session, title, terminal_id, "local")
             return terminal
         except TerminalCreationError:
@@ -611,6 +614,58 @@ class TerminalManager(SSHLifecycleMixin, URLHandlerMixin):
             self._cleanup_highlight_proxy(terminal_id)
             self._stats["terminals_failed"] += 1
             raise
+
+    def _spawn_local(
+        self,
+        terminal: Vte.Terminal,
+        session: Optional[SessionItem],
+        terminal_id: int,
+        working_dir: Optional[str],
+        user_data_for_spawn: tuple,
+        precreated_env: Optional[tuple] = None,
+    ) -> None:
+        should_highlight, _ = self._compute_highlighting_config(session, is_local=True)
+        if should_highlight:
+            self._spawn_highlighted_local(
+                terminal, session, user_data_for_spawn, working_dir, terminal_id
+            )
+        else:
+            self.spawner.spawn_local_terminal(
+                terminal,
+                callback=self._on_spawn_callback,
+                user_data=user_data_for_spawn,
+                working_directory=working_dir,
+                precreated_env=precreated_env,
+            )
+
+    def restart_lost_session(
+        self, terminal: Vte.Terminal, terminal_id: int, identifier: Union[str, SessionItem]
+    ) -> bool:
+        """Start a tab's session again, from its saved screen, after the PTY
+        daemon went away under it. False when it went away again soon after:
+        the restart is what ends it, so the tab closes."""
+        now = time.monotonic()
+        if now - getattr(terminal, "_ptyd_lost_at", -LOST_AGAIN) < LOST_AGAIN:
+            self.logger.warning(f"Terminal {terminal_id} lost its daemon again, closing it")
+            return False
+        terminal._ptyd_lost_at = now
+        directory = self.terminal_directory(terminal)
+        terminal._ptyd_reattach = None
+        terminal._ptyd_restore = terminal._ptyd_session
+        self._cleanup_highlight_proxy(terminal_id)
+        cleanup_process_tracking(self.registry.get_terminal_info(terminal_id) or {}, self.spawner)
+        user_data = (terminal_id, {"execute_command": None, "close_after_execute": False})
+        session = identifier if isinstance(identifier, SessionItem) else None
+        working_dir = self._resolve_working_directory(directory.path if directory else None)
+        self.logger.warning(f"Terminal {terminal_id} lost its daemon, starting its session again")
+        # The daemon replays the saved screen; what the tab shows would repeat it.
+        terminal.reset(True, True)
+        try:
+            self._spawn_local(terminal, session, terminal_id, working_dir, user_data)
+        except TerminalCreationError as error:
+            self.logger.error(f"Terminal {terminal_id} could not start its session again: {error}")
+            return False
+        return True
 
     def _get_or_create_terminal(self) -> Optional[Vte.Terminal]:
         """Get a pre-created terminal or create a new one."""

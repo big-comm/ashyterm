@@ -50,10 +50,14 @@ ALTERNATE_SCREEN_ON = b"\x1b[?1049h"
 ALTERNATE_SCREEN_OFF = b"\x1b[?1049l"
 # How long a restored command waits for the shell's prompt before it is dropped.
 TYPEAHEAD_WAIT = 10.0
-# Requests a program sends the terminal for a reply. Left in a replay, the
-# attaching terminal answers them again and the stale answers reach the shell
-# as typed text.
-TERMINAL_QUERY = re.compile(
+# Bash loses a SIGHUP that arrives while it starts: a closed session whose
+# shell still runs this long after gets another, then SIGKILL.
+HANG_UP_RETRY = 0.5
+# Sequences left out of a replay. Requests a program sends the terminal for a
+# reply: the attaching terminal would answer them again, and the stale answers
+# reach the shell as typed text. The directory a shell reported (OSC 7): the
+# one an ssh left behind would be taken for the local shell's.
+NOT_REPLAYED = re.compile(
     rb"\x1b\[[?>=]?[0-9;]*[cn]"  # device attributes, status and cursor position
     rb"|\x1b\[\??[0-9;]*\$p"  # mode state (DECRQM)
     rb"|\x1b\[>[0-9]*q"  # terminal version (XTVERSION)
@@ -61,6 +65,7 @@ TERMINAL_QUERY = re.compile(
     rb"|\x1b\[(?:1[134689]|2[01])(?:;[0-9]*)?t"  # window size, position and title
     rb"|\x1b\][0-9]+(?:;[^;\x07\x1b]*)*;\?(?:\x07|\x1b\\)"  # colors and clipboard
     rb"|\x1bP[$+]q[^\x1b]*\x1b\\"  # settings and capabilities (DECRQSS, XTGETTCAP)
+    rb"|\x1b\]7;[^\x07\x1b]*(?:\x07|\x1b\\)"  # current directory
 )
 # This code's identity: a daemon still running older code answers another one.
 CODE = hashlib.sha256(Path(__file__).read_bytes() + Path(wire.__file__).read_bytes()).hexdigest()[:16]
@@ -97,6 +102,12 @@ class Session:
         # Text for the shell to read once its prompt is up, and until when to wait.
         self.typeahead = b""
         self.typeahead_until = 0.0
+        # The saved screen this session came back from: removed when the tab
+        # closes, or by forget_screens once no saved tab names it.
+        self.restored_from = ""
+        # Signals sent since the session was closed, and when the next is due.
+        self.hang_ups = 0
+        self.next_hang_up: Optional[float] = None
         self.clients: List[Client] = []
         self.active: Optional[Client] = None
         self.size = (rows, cols)
@@ -130,6 +141,9 @@ class Session:
         session.screen_changed = session.keep_screen
         session.typeahead = b""
         session.typeahead_until = 0.0
+        session.restored_from = state.get("restored_from", "")
+        session.hang_ups = state.get("hang_ups", 0)
+        session.next_hang_up = state.get("next_hang_up")
         session.clients = []
         session.active = None
         session.size = tuple(state["size"])
@@ -143,7 +157,9 @@ class Session:
         return {
             "id": self.id, "title": self.title, "created": self.created, "size": list(self.size),
             "pid": self.pid, "master": self.master, "replay": base64.b64encode(bytes(self.replay)).decode(),
-            "keep_screen": self.keep_screen,
+            "keep_screen": self.keep_screen, "restored_from": self.restored_from,
+            # The upgrade execs this process, so the monotonic deadline still holds.
+            "hang_ups": self.hang_ups, "next_hang_up": self.next_hang_up,
             "clients": [
                 {
                     "fd": c.sock.fileno(), "owner": c.owner, "size": list(c.size) if c.size else None,
@@ -204,10 +220,13 @@ class Session:
 
     def hang_up(self) -> None:
         """End the session as closing a terminal does: SIGHUP to the shell and to
-        whatever runs in the foreground."""
+        whatever runs in the foreground. Called again while it still runs."""
+        sig = signal.SIGHUP if self.hang_ups < 2 else signal.SIGKILL
+        self.hang_ups += 1
+        self.next_hang_up = time.monotonic() + HANG_UP_RETRY if sig == signal.SIGHUP else None
         for group in {self.pid, foreground_group(self.master)} - {0}:
             try:
-                os.killpg(group, signal.SIGHUP)
+                os.killpg(group, sig)
             except (ProcessLookupError, PermissionError):
                 pass
 
@@ -317,9 +336,12 @@ class Daemon:
         while not self._should_exit():
             for key, mask in self.selector.select(timeout=self._timeout()):
                 self._dispatch(key, mask)
+            now = time.monotonic()
             for session in self.sessions.values():
                 if session.typeahead:
                     session.type_when_prompted()
+                if session.next_hang_up is not None and now >= session.next_hang_up:
+                    session.hang_up()
             self._save_screens()
             if self.upgrading:
                 self._upgrade()
@@ -349,13 +371,15 @@ class Daemon:
     def _timeout(self) -> Optional[float]:
         """Wait for events alone while nothing is due, so an open terminal at
         rest costs no periodic wakeup. Wake for the idle exit, for a changed
-        screen's save, and often while a restored command waits for a prompt."""
+        screen's save, for a closed session's next hang-up, and often while a
+        restored command waits for a prompt."""
         now = time.monotonic()
         waits = []
         if self.idle_since is not None:
             waits.append(IDLE_EXIT - (now - self.idle_since))
         if any(s.typeahead for s in self.sessions.values()):
             waits.append(0.05)
+        waits += [s.next_hang_up - now for s in self.sessions.values() if s.next_hang_up is not None]
         if any(s.screen_changed for s in self.sessions.values()):
             waits.append(self.next_screen_save - now)
         return max(0.0, min(waits)) if waits else None
@@ -433,6 +457,8 @@ class Daemon:
             # The person closed the tab: nothing of it is to come back.
             session.keep_screen = session.screen_changed = False
             screens.remove(session.id)
+            if session.restored_from:
+                screens.remove(session.restored_from)
             self._answer(sock, {"ok": True})
         elif op == "keep_screens":
             self._keep_screens(bool(request.get("enabled")))
@@ -470,7 +496,9 @@ class Daemon:
         session = Session(argv, cwd, env, rows, cols, str(request.get("title") or ""), screen)
         session.keep_screen = session.screen_changed = bool(request.get("keep_screen"))
         if restored:
-            screens.remove(str(request["restore"]))
+            # The old screen stays until the app's saved tabs name the new
+            # session (forget_screens): the app may die before it saves them.
+            session.restored_from = str(request["restore"])
             session.typeahead = self._restored_command(restored)
             session.typeahead_until = time.monotonic() + TYPEAHEAD_WAIT
         self.sessions[session.id] = session
@@ -519,7 +547,7 @@ class Daemon:
             self._resize(session, client)
         else:
             client.outgoing += wire.frame(wire.SIZE, wire.resize_payload(*session.size))
-        client.outgoing += wire.frame(wire.OUTPUT, TERMINAL_QUERY.sub(b"", session.replay))
+        client.outgoing += wire.frame(wire.OUTPUT, NOT_REPLAYED.sub(b"", session.replay))
         if rest:
             self._take_frames(session, client, rest)
 
@@ -554,6 +582,8 @@ class Daemon:
     def _end(self, session: Session) -> None:
         self.selector.unregister(session.master)
         os.close(session.master)
+        # No client is active, so detaching one never resizes the closed PTY.
+        session.active = None
         code = session.exit_code()
         for client in list(session.clients):
             self._send(session, client, wire.frame(wire.EXIT, str(code).encode()))
